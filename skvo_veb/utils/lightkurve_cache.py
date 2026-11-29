@@ -13,6 +13,7 @@ from astropy.coordinates import SkyCoord
 from lightkurve import LightkurveError
 from lightkurve.config import get_cache_dir
 
+from lc_discovery.providers.tess.mast_timeout import call_with_timeout
 from skvo_veb.utils.my_tools import PipeException
 
 logger = logging.getLogger(__name__)
@@ -291,7 +292,8 @@ def ensure_mast_product_fits(search_result: lk.SearchResult, row_idx: int) -> st
     download_dir = search_result._default_download_dir()
     one_row = search_result[row_idx]
     logger.info("[DOWNLOAD FITS] Cache MISS; fetching from MAST row=%s", row_idx)
-    download_response = Observations.download_products(
+    download_response = call_with_timeout(
+        Observations.download_products,
         one_row.table,
         mrp_only=False,
         download_dir=download_dir,
@@ -510,7 +512,7 @@ def download_lightcurve_row(search_result: lk.SearchResult, row_idx: int):
     )
     try:
         if "FFI Cutout" in description:
-            lc = search_result[row_idx].download()
+            lc = call_with_timeout(search_result[row_idx].download)
         else:
             path = ensure_mast_product_fits(search_result, row_idx)
             lc = open_lightcurve_product(path, row_idx=row_idx, author=author)
@@ -690,7 +692,7 @@ def fetch_tesscut_pixel_file(search_result: lk.SearchResult, row_idx: int, size:
         tmp_dir = tempfile.mkdtemp(dir=download_dir, prefix='.tmp_tesscut_')
         try:
             try:
-                row.download(download_dir=tmp_dir, cutout_size=size)
+                call_with_timeout(row.download, download_dir=tmp_dir, cutout_size=size)
             except Exception as exc:
                 raise PipeException(f'Cutout download from MAST failed: {exc}') from exc
             produced = [f for f in os.listdir(os.path.join(tmp_dir, 'tesscut')) if f.endswith('_astrocut.fits')] \

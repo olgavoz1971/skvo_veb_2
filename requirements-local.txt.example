@@ -1,5 +1,7 @@
 # Local / machine-specific deps (not committed as requirements-local.txt).
 # Ticket 9: editable volightcurve sibling. Ticket 10: editable lc_discovery
-# sibling. Use a relative path when the checkouts sit beside skvo_veb_2:
+# sibling. MAVKA ticket M4: editable lc_approx sibling (import ila_code).
+# Use a relative path when the checkouts sit beside skvo_veb_2:
 -e ../volightcurve
 -e ../lc_discovery
+-e ../lc_approx

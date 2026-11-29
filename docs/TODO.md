@@ -30,6 +30,8 @@ give it the next unused ID. When a ticket is done, move its row to
 | 22 | TESS page: use the ``lc_discovery`` issued VOTable; column choice by role; no invented values | Open |
 | 29 | Help popovers and UI consistency on the TESS pages (host app) | Open (backend B1 to B12 done; UI phases T2 to T5 on hold) |
 
+MAVKA packaging is a separate backlog: [todo_mavka.md](todo_mavka.md), IDs M1 to M6. Do not renumber those into this file.
+
 ## Done
 
 | ID | Title | Status |

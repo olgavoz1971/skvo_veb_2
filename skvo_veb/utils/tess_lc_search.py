@@ -7,6 +7,7 @@ from astropy.coordinates import SkyCoord
 from astropy.table import Table
 import astropy.units as u
 
+from lc_discovery.providers.tess.mast_timeout import call_with_timeout
 from skvo_veb.utils import tess_cache as cache
 from skvo_veb.utils.my_tools import PipeException
 
@@ -170,13 +171,13 @@ def fetch_comprehensive_search(native_id: str) -> lk.SearchResult:
     )
 
     if prefix == 'TIC':
-        result = lk.search_lightcurve(target, mission='TESS')
+        result = call_with_timeout(lk.search_lightcurve, target, mission='TESS')
     elif prefix == 'KIC':
-        result = lk.search_lightcurve(target, mission='Kepler')
+        result = call_with_timeout(lk.search_lightcurve, target, mission='Kepler')
     elif prefix == 'EPIC':
-        result = lk.search_lightcurve(target, mission='K2')
+        result = call_with_timeout(lk.search_lightcurve, target, mission='K2')
     else:
-        result = lk.search_lightcurve(target)
+        result = call_with_timeout(lk.search_lightcurve, target)
 
     if len(result) == 0:
         raise PipeException(f'No comprehensive light curves found for {native_id}')
@@ -300,9 +301,9 @@ def _resolve_native_id_from_mast(
             search_mode,
         )
         if is_cone:
-            initial = lk.search_lightcurve(target, radius=radius)
+            initial = call_with_timeout(lk.search_lightcurve, target, radius=radius)
         else:
-            initial = lk.search_lightcurve(target)
+            initial = call_with_timeout(lk.search_lightcurve, target)
 
         if len(initial) == 0:
             raise PipeException('No data found')
