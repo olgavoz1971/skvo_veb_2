@@ -10,7 +10,12 @@ logger = logging.getLogger(__name__)
 SIMBAD_SERVERS = {
     "cds": "simbad.cds.unistra.fr",
     "harvard": "simbad.harvard.edu",
+    "idia": "simbad.idia.ac.za",
 }
+
+
+# Keys accepted in NAME_RESOLVER.
+NAME_RESOLVERS = ("simbad", "vsx")
 
 
 class Config:
@@ -52,21 +57,38 @@ class Config:
         """Returns the astroquery SIMBAD host selected by ``SIMBAD_MIRROR``.
 
         Unset, blank, or ``cds`` selects the CDS mirror. ``harvard`` selects
-        ``simbad.harvard.edu``. The comparison is case-insensitive.
+        ``simbad.harvard.edu``; ``idia`` selects ``simbad.idia.ac.za``. The comparison is case-insensitive.
 
         Returns:
             str: Hostname accepted by ``astroquery.simbad.Simbad.server``.
 
         Raises:
-            ValueError: If ``SIMBAD_MIRROR`` is not ``cds`` or ``harvard``.
+            ValueError: If ``SIMBAD_MIRROR`` is not ``cds``, ``harvard`` or ``idia``.
         """
         raw = os.getenv("SIMBAD_MIRROR", "cds").strip().lower() or "cds"
         try:
             return SIMBAD_SERVERS[raw]
         except KeyError:
             raise ValueError(
-                f"SIMBAD_MIRROR {raw!r} is not recognised. Use 'cds' or 'harvard'."
+                f"SIMBAD_MIRROR {raw!r} is not recognised. Use 'cds', 'harvard' or 'idia'."
             ) from None
+
+    @staticmethod
+    def name_resolver() -> str:
+        """Returns the object-name resolver selected by ``NAME_RESOLVER``.
+
+        Unset or blank selects ``simbad``. The comparison is case-insensitive.
+
+        Returns:
+            str: ``"simbad"`` or ``"vsx"``.
+
+        Raises:
+            ValueError: If ``NAME_RESOLVER`` is not ``simbad`` or ``vsx``.
+        """
+        raw = os.getenv("NAME_RESOLVER", "simbad").strip().lower() or "simbad"
+        if raw not in NAME_RESOLVERS:
+            raise ValueError(f"NAME_RESOLVER {raw!r} is not recognised. Use 'simbad' or 'vsx'.")
+        return raw
 
     @staticmethod
     def get_background_callback_manager(server_name):
@@ -92,11 +114,14 @@ def configure_simbad_server() -> str:
         str: Hostname assigned to ``Simbad.server``.
 
     Raises:
-        ValueError: If ``SIMBAD_MIRROR`` is not ``cds`` or ``harvard``.
+        ValueError: If ``SIMBAD_MIRROR`` is not ``cds``, ``harvard`` or ``idia``.
     """
-    from astroquery.simbad import Simbad
+    from astroquery.simbad import Simbad, conf
 
     host = Config.simbad_server()
+    if host not in conf.servers_list:
+        # astroquery knows only the CDS and Harvard mirrors; the list is its public setting.
+        conf.servers_list = [*conf.servers_list, host]
     Simbad.server = host
     logger.info("SIMBAD mirror set to %s", host)
     return host

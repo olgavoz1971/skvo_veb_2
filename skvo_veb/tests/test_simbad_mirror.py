@@ -41,3 +41,23 @@ def test_configure_simbad_server_assigns_the_shared_client(monkeypatch):
         assert Simbad.server == "simbad.harvard.edu"
     finally:
         Simbad.server = previous
+
+
+def test_simbad_server_selects_idia(monkeypatch):
+    """The idia key selects the South African mirror."""
+    monkeypatch.setenv("SIMBAD_MIRROR", "idia")
+    assert Config.simbad_server() == "simbad.idia.ac.za"
+
+
+def test_configure_simbad_server_accepts_idia(monkeypatch):
+    """astroquery's server list is extended so the setter accepts the idia host."""
+    from astroquery.simbad import Simbad, conf
+
+    previous_server, previous_list = Simbad.server, list(conf.servers_list)
+    monkeypatch.setenv("SIMBAD_MIRROR", "idia")
+    try:
+        assert configure_simbad_server() == "simbad.idia.ac.za"
+        assert Simbad.server == "simbad.idia.ac.za"
+    finally:
+        conf.servers_list = previous_list
+        Simbad.server = previous_server

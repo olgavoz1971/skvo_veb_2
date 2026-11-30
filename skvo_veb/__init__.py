@@ -2,10 +2,11 @@ from skvo_veb.logging_config import configure_logging
 
 configure_logging()
 
-from skvo_veb.config import configure_simbad_server
+from skvo_veb.config import Config, configure_simbad_server
 from skvo_veb.utils.lightkurve_cache import configure_lightkurve_cache_dir
 
 configure_simbad_server()
+Config.name_resolver()  # fail at start-up on an unknown NAME_RESOLVER
 configure_lightkurve_cache_dir()
 
 import logging

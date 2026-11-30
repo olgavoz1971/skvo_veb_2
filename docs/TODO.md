@@ -5258,3 +5258,31 @@ Report: the default mirror `simbad.cds.unistra.fr` did not answer for `NSV 807`;
 - Skill `lc-discovery`: step 2 narrowed (no other resolver, mirror is separate), new section "Simbad mirrors", VSX only after a live "unknown" answer. README and `docs/mission_lightcurve_providers.md` (3.5) updated.
 - Tests: three new tests for `main` (mirror set first, exit codes 3 and 4). Checked live against Harvard: `NSV 807` gives `SV* BV  1649` (exit 0); an unknown name exits 3. lc_discovery suite: see below.
 - Not verified: that the synchronous `query_object` ignores `Simbad.timeout` (taken from the agent's report; the setter's TAP contact was read in astroquery 0.4.11).
+
+
+### lc_discovery: new plugin `kepler_k2` (Kepler and K2 light curves; discussion done 2026-11-29, NOT started)
+
+Source of facts: `~/Downloads/kepler_k2_calibration_and_identifiers.md` (agent notes; status tags there). Copy the TESS approach, but the plugin is independent: its own folder `providers/kepler_k2/`, no import from `providers/tess`, its own copy of `mast_timeout.py` (duplication accepted).
+
+Decisions (developer):
+- One plugin, id `kepler_k2`, covers Kepler and K2. Mission, KIC/EPIC id, quarter or campaign, author, exptime identify one MAST product.
+- Filter identifier `Kepler/Kepler.K` (checked by the developer).
+- Time: Lightkurve BKJD (BJD - 2454833, TDB, barycentre); check the time object like TESS; issue MJD with declared TIMESYS.
+- Calibration, approximate, stated as such in the provider note and the table description: flux in e-/s gets zero-point flux 1 count/s and magnitude zero point 25.1 (Kepler) or 25.3 (K2). Basis and papers (arXiv ids in the notes) are quoted there. No invented uncertainty number; 25.1 is derived from a benchmark, no cause is known for the 0.2 difference.
+- Normalised products (K2SFF, EVEREST and similar) that carry a Kepler magnitude: same treatment as QLP in TESS (dimensionless unit, `phot.flux;arith.ratio`, zero point flux 1 with the catalogue Kp as reference magnitude, warning in the description that this is an anchor and an assumption). To check on real files: that those products are normalised, and the header keyword for the catalogue Kp (`KEPMAG`).
+- The catalogue Kp is kept in the metadata. The median-flux versus Kp comparison is the caller's job.
+- Ids: decided 2026-11-29 to follow Lightkurve's advice. The `KIC` or `EPIC` prefix is required; a bare integer is not accepted by this plugin (no clash with `tess`). The number after the prefix is checked against Lightkurve's ranges below and an explicit error is raised when it falls outside.
+- Third mission mentioned in the notes: a mistake of the developer, ignore.
+
+DONE 2026-11-29 (was postponed): coverage. Kepler and K2 differ (time and sky); for simplicity the union can be used. Time limits in whole MJD days, spatial MOC needs a build tool like TESS. Until then `None` with a note.
+
+Lightkurve rule for bare integers (`search.py`, `search_lightcurve`): 0 < n < 13161030 becomes a KIC-or-TIC string; 200000000 < n < 252090718 becomes EPIC-or-TIC; negative returns None; anything else is read as `TIC n`. Lightkurve itself warns the number is ambiguous and asks for the prefix.
+
+Status 2026-11-29: plugin `kepler_k2` implemented in `lc_discovery` (uncommitted): `providers/kepler_k2/`, registry entry, extra `kepler_k2` in pyproject, `docs/providers/kepler_k2.md`, `tests/test_lc_providers_kepler_k2.py` (21 tests, 253 pass without the live cone tests). Checked live on KIC 3228863 (Kepler), EPIC 210437941 (K2, EVEREST, K2SFF); the issued VOTables read in strict mode. Open points for the maintainer: magnitude system Vega (SVO) versus AB-based (Brown et al. 2011); K2SC and K2VARCAT are listed but Lightkurve 2.6.0 cannot read them; Kepler t_min/t_max are mission-wide; default and maximum cone radius are the TESS values; Kepler short-cadence parts; coverage postponed.
+
+Status 2026-11-29 (later): `kepler_k2` coverage declared from the maintainer's report and MOC in `lc_discovery/inner_docs` (a temporary folder). Time: two intervals, Kepler 54953 to 56424 and K2 56728 to 58388 (MAST values; the report's 2013-05-08 is three days earlier than the data on MAST; the K2 engineering test has no MAST product). Space: MOC order 8 (2527 deg2, 80 kB) written by `tools/build_kepler_k2_coverage.py` from the full-resolution order 12 MOC (1997 deg2, 3.4 MB, too large to send with every `list_missions()`). `inner_docs` kept as an empty working folder. Geometry script, report and the full-resolution FITS MOC moved to `lc_discovery/tools/kepler_k2_coverage/`. Regenerated files (ASCII MOC, Kepler-only FITS, channel corners) dropped. Engineering field left in the footprint (developer: no, do not rebuild without it). Spectral coverage not declared.
+
+
+### Host app: show mission spatial coverage with Aladin Lite (idea 2026-11-29, NOT started)
+
+`lc_discovery.coverage_view` (optional extra `coverage`, semi-internal) builds an Aladin Lite page for a mission MOC. The host could show it in an `html.Iframe(srcDoc=coverage_page_html(...))` on the mission or search page, so the researcher sees where a mission looks. To decide first: Aladin Lite v3 (WebGL/WASM) used about 800% CPU in a previous host attempt (the move to the new Aladin applet was rolled back), so measure an all-sky MOC page before use, and load it only on request (button), not on page load. The page needs internet access (CDS servers).

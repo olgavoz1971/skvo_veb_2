@@ -21,7 +21,8 @@ from lc_discovery.catalog_schema import catalog_table_to_row_dicts, read_discove
 from skvo_veb.utils.coord import parse_coord_to_skycoord, skycoord_to_hms_dms
 from skvo_veb.utils.lc_discovery_time_bounds import DiscoveryTimeBounds
 from skvo_veb.utils.my_tools import PipeException, safe_float
-from skvo_veb.utils.simbad_resolver import SimbadResolveResult, resolve_simbad_name
+from skvo_veb.utils.name_resolver import get_name_resolver
+from skvo_veb.utils.simbad_resolver import SimbadResolveResult
 
 logger = logging.getLogger(__name__)
 
@@ -182,18 +183,21 @@ def _magnitude_label(row) -> str:
     return r"$m_\mathrm{mag}$"
 
 
-def _simbad_object_markdown(simbad_result: SimbadResolveResult) -> str:
-    """Builds unstructured object-property markdown from a Simbad resolve result.
+def _simbad_object_markdown(
+    simbad_result: SimbadResolveResult, resolver_label: str = "Simbad"
+) -> str:
+    """Builds unstructured object-property markdown from a name-resolver result.
 
     Args:
-        simbad_result (SimbadResolveResult): Normalised Simbad response.
+        simbad_result (SimbadResolveResult): Normalised resolver response.
+        resolver_label (str): Name of the resolver shown to the user.
 
     Returns:
         str: Free-form markdown for the resolved-target card.
     """
     lines = [simbad_result.query_name]
     if simbad_result.main_id != simbad_result.query_name:
-        lines.append(f"Simbad main identifier: {simbad_result.main_id}")
+        lines.append(f"{resolver_label} main identifier: {simbad_result.main_id}")
     lines.extend(_position_markdown_lines(simbad_result.ra_deg, simbad_result.dec_deg))
     if simbad_result.identifiers:
         identifier_lines = "\n".join(
@@ -297,6 +301,7 @@ def status_querying_cone(
     radius_unit: str,
     *,
     simbad_position: bool = False,
+    resolver_label: str = "Simbad",
 ) -> str:
     """Builds a status-bar message for a cone search.
 
@@ -304,7 +309,8 @@ def status_querying_cone(
         provider_name (str): Mission provider display name.
         radius_value (float): UI radius value.
         radius_unit (str): UI radius unit.
-        simbad_position (bool): When ``True``, the cone centre comes from Simbad.
+        simbad_position (bool): When ``True``, the cone centre comes from the name resolver.
+        resolver_label (str): Name of the resolver shown to the user.
 
     Returns:
         str: Concise status text.
@@ -312,7 +318,7 @@ def status_querying_cone(
     radius_text = _format_discovery_radius(radius_value, radius_unit)
     if simbad_position:
         return (
-            f"Querying {provider_name} with a cone search around the Simbad "
+            f"Querying {provider_name} with a cone search around the {resolver_label} "
             f"position (radius {radius_text})…"
         )
     return f"Querying {provider_name} with a cone search (radius {radius_text})…"
@@ -344,25 +350,29 @@ def status_querying_provider_archive_id(provider_name: str, archive_id: str) -> 
     return f"{provider_name} matched archive id {archive_id}; querying catalogue…"
 
 
-def status_no_match_asking_simbad() -> str:
-    """Builds a status-bar message when falling back to Simbad name resolution.
-
-    Returns:
-        str: Concise status text.
-    """
-    return "No match found. Asking Simbad…"
-
-
-def status_simbad_resolved(main_id: str) -> str:
-    """Builds a status-bar message after Simbad resolves a target.
+def status_no_match_asking_simbad(resolver_label: str = "Simbad") -> str:
+    """Builds a status-bar message when falling back to name resolution.
 
     Args:
-        main_id (str): Simbad main identifier.
+        resolver_label (str): Name of the resolver shown to the user.
 
     Returns:
         str: Concise status text.
     """
-    return f"Target resolved by Simbad to {main_id}."
+    return f"No match found. Asking {resolver_label}…"
+
+
+def status_simbad_resolved(main_id: str, resolver_label: str = "Simbad") -> str:
+    """Builds a status-bar message after the name resolver resolves a target.
+
+    Args:
+        main_id (str): Main identifier from the resolver.
+        resolver_label (str): Name of the resolver shown to the user.
+
+    Returns:
+        str: Concise status text.
+    """
+    return f"Target resolved by {resolver_label} to {main_id}."
 
 
 def status_querying_archive_id(provider_name: str, archive_id: str) -> str:
@@ -625,7 +635,10 @@ def run_catalog_search(
     caps = mission.capabilities
     provider_name = mission.display_name
     radius_arcsec = radius_to_arcsec(radius_value, radius_unit)
-    resolve_name = simbad_resolver or resolve_simbad_name
+    if simbad_resolver is not None:
+        resolve_name, resolver_label = simbad_resolver, "Simbad"
+    else:
+        resolve_name, resolver_label = get_name_resolver()
     time_kwargs = _provider_time_kwargs(time_bounds)
     bounds = time_bounds or DiscoveryTimeBounds()
     radius_display_value = float(radius_value)
@@ -766,14 +779,16 @@ def run_catalog_search(
     else:
         logger.info("No provider-native match for %r.", user_target)
 
-    _publish_discovery_status(status_update, status_no_match_asking_simbad())
-    logger.info("No direct provider match for %r; resolving via Simbad.", user_target)
+    _publish_discovery_status(status_update, status_no_match_asking_simbad(resolver_label))
+    logger.info(
+        "No direct provider match for %r; resolving via %s.", user_target, resolver_label
+    )
     simbad_result = resolve_name(user_target)
     _publish_discovery_status(
         status_update,
-        status_simbad_resolved(simbad_result.main_id),
+        status_simbad_resolved(simbad_result.main_id, resolver_label),
     )
-    simbad_markdown = _simbad_object_markdown(simbad_result)
+    simbad_markdown = _simbad_object_markdown(simbad_result, resolver_label)
     archive_match = archive_id_from_identifiers(
         mission_id,
         simbad_result.identifiers,
@@ -837,6 +852,7 @@ def run_catalog_search(
                 radius_display_value,
                 radius_display_unit,
                 simbad_position=True,
+                resolver_label=resolver_label,
             ),
         )
         catalog = _catalog_search(
