@@ -735,6 +735,75 @@ def _plot_x_keeping_nans(times_jd, time_axis_mode: str, display_epoch: float):
     return x
 
 
+def _figure_folded(
+    phase: np.ndarray,
+    y: np.ndarray,
+    err: np.ndarray | None,
+    *,
+    y_label: str,
+    invert_y: bool,
+    show_errors: bool,
+    uirevision: str,
+    labels,
+    source_index: np.ndarray | None,
+    default_name: str,
+    selected_perm_indices=None,
+    null_line: bool = False,
+) -> go.Figure:
+    """Builds a phase-folded photometry figure with per-label colours.
+
+    Args:
+        phase (numpy.ndarray): Phase in [0, 1).
+        y (numpy.ndarray): Photometry.
+        err (numpy.ndarray | None): Uncertainties.
+        y_label (str): Y-axis label.
+        invert_y (bool): Reverse the y-axis for magnitudes.
+        show_errors (bool): Draw error bars when uncertainties exist.
+        uirevision (str): Plotly ``uirevision``.
+        labels: Optional per-point labels (same colouring as unfolded).
+        source_index (numpy.ndarray | None): Permanent indices for clicks.
+        default_name (str): Trace name for unlabelled points.
+        selected_perm_indices: Permanent indices marked as selected.
+        null_line (bool): Draw the residual null line.
+
+    Returns:
+        plotly.graph_objects.Figure: Folded plot.
+    """
+    fig = go.Figure()
+    show_legend = _add_photometry_traces(
+        fig,
+        phase,
+        y,
+        err,
+        labels=labels,
+        source_index=source_index,
+        show_errors=show_errors,
+        default_name=default_name,
+    )
+    fig.update_layout(
+        xaxis_title="Phase",
+        yaxis_title=y_label,
+        template="plotly_white",
+        font=_PLOT_FONT,
+        margin=_PLOT_MARGIN,
+        uirevision=uirevision,
+        clickmode="event+select",
+        hovermode="closest",
+    )
+    _apply_label_legend(fig, show=show_legend)
+    apply_time_xaxis_format(fig, phase_view=True, time_axis_mode=TIME_AXIS_MJD)
+    _apply_y_axis_direction(fig, invert_y=invert_y)
+    if null_line:
+        fig.add_hline(
+            y=0.0 if invert_y else 1.0,
+            line_dash="dash",
+            line_color="grey",
+            line_width=1,
+        )
+    apply_selectedpoints_to_figure(fig, selected_perm_indices)
+    return fig
+
+
 def figure_raw_with_trend(
     times: np.ndarray | None,
     observed: np.ndarray | None,
@@ -763,11 +832,15 @@ def figure_raw_with_trend(
     marked_interval_ids: list | None = None,
     horizontal_interval_select: bool = False,
     dragmode: str | None = None,
+    phase: np.ndarray | None = None,
 ) -> go.Figure:
     """Builds the observed (plus optional trend) figure.
 
     ``times`` and ``knots`` remain absolute JD. The trend line is broken
-    where consecutive times exceed ``break_tolerance``.
+    where consecutive times exceed ``break_tolerance``. When ``phase`` is
+    given the figure is folded: photometry is drawn against phase with the
+    same per-label colours, and the trend, knots, extrema, and interval
+    overlays (all time-based) are omitted.
 
     Args:
         times (numpy.ndarray | None): Observation times (absolute JD).
@@ -800,6 +873,8 @@ def figure_raw_with_trend(
             select (``selectdirection='h'``) for interval control.
         dragmode (str | None): Plotly ``dragmode``. Omit to leave zoom/pan
             as the user left them.
+        phase (numpy.ndarray | None): Phase in [0, 1) aligned with
+            ``times``; switches the figure to the folded view.
 
     Returns:
         plotly.graph_objects.Figure: Working photometry plot.
@@ -813,6 +888,20 @@ def figure_raw_with_trend(
             invert_y=invert_y,
             uirevision=uirevision,
             time_axis_mode=axis,
+        )
+    if phase is not None:
+        return _figure_folded(
+            np.asarray(phase, dtype=float),
+            np.asarray(observed, dtype=float),
+            obs_err,
+            y_label=y_label,
+            invert_y=invert_y,
+            show_errors=show_errors,
+            uirevision=uirevision,
+            labels=labels,
+            source_index=source_index,
+            selected_perm_indices=selected_perm_indices,
+            default_name="observed",
         )
 
     x_plot = _jd_to_plot_x(times, axis, display_epoch)
@@ -928,6 +1017,7 @@ def figure_detrended(
     source_index: np.ndarray | None = None,
     time_axis_mode: str = TIME_AXIS_MJD,
     x_range_jd: tuple[float, float] | None = None,
+    phase: np.ndarray | None = None,
 ) -> go.Figure:
     """Builds the residual figure after Apply detrend.
 
@@ -950,6 +1040,8 @@ def figure_detrended(
         time_axis_mode (str): ``mjd`` or ``date``.
         x_range_jd (tuple | None): Absolute-JD axis limits (Use visible
             range). ``None`` leaves Plotly ``uirevision`` to keep zoom.
+        phase (numpy.ndarray | None): Phase aligned with ``times``; draws
+            the folded residual with the same per-label colours.
 
     Returns:
         plotly.graph_objects.Figure: Residual scatter, or an empty frame.
@@ -963,6 +1055,21 @@ def figure_detrended(
             invert_y=invert_y,
             uirevision=uirevision,
             time_axis_mode=axis,
+        )
+
+    if phase is not None:
+        return _figure_folded(
+            np.asarray(phase, dtype=float),
+            np.asarray(residual, dtype=float),
+            residual_err,
+            y_label=y_label,
+            invert_y=invert_y,
+            show_errors=show_errors,
+            uirevision=uirevision,
+            labels=labels,
+            source_index=source_index,
+            default_name="detrended",
+            null_line=True,
         )
 
     fig = go.Figure()

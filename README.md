@@ -34,7 +34,7 @@ The project strictly separates concerns:
 
    ```bash
    pip install -e ../volightcurve
-   pip install -e ../lc_discovery
+   pip install -e ../lc_discovery_gaia_dr4/lc_discovery
    ```
 
    Optional local override file (gitignored): copy

@@ -746,8 +746,15 @@ def _lightcurve_drawer() -> list:
             "ephemeris",
             "Ephemeris",
             "Written into the exported file. Empty fields keep the values from "
-            "the upload.",
+            "the upload. Fold draws plots 1 and 2 against phase, keeping the "
+            "per-sector colours; it needs P. Time-based tools (points, "
+            "intervals, time crop) are off while folded.",
             [
+                dbc.Switch(
+                    id="lc-processor-fold",
+                    label="Fold",
+                    value=False,
+                ),
                 dbc.InputGroup(
                     [
                         dbc.InputGroupText("P"),
@@ -2485,6 +2492,9 @@ def apply_working_domain(domain, user_tab_id):
     Input("lc-processor-show-intervals", "value"),
     Input("lc-processor-interval-control", "value"),
     Input("store-lc-processor-intervals", "data"),
+    Input("lc-processor-fold", "value"),
+    Input("lc-processor-input-period", "value"),
+    Input("lc-processor-input-epoch", "value"),
     State("store-lc-processor-knots", "data"),
     State("store-lc-processor-ui", "data"),
     State("lc-processor-upload-lc", "filename"),
@@ -2505,6 +2515,9 @@ def plot_working_and_residual(
     show_intervals,
     interval_control,
     intervals_store,
+    fold,
+    period,
+    epoch,
     knots,
     ui_store,
     upload_filename,
@@ -2513,6 +2526,11 @@ def plot_working_and_residual(
     marked_interval_ids,
 ):
     """Draws plot 1 from the cache (cropped) and plot 2 when seeded.
+
+    With the Fold switch on, both plots are drawn against phase from the
+    sidebar period and epoch, keeping the per-label colours. Period or epoch
+    edits redraw only while folded. A missing period raises a warning and the
+    previous plot stays.
 
     Knot-tool radio and knot-list edits do not trigger this callback.
     Green lines are patched onto the existing figure so zoom is left alone.
@@ -2544,12 +2562,23 @@ def plot_working_and_residual(
         domain: Sidebar photometric domain.
         zoom: Client zoom snapshot for plot 1.
         marked_interval_ids: Interval ids marked for removal.
+        fold: Fold switch.
+        period: Sidebar period in days, or empty.
+        epoch: Sidebar epoch as display MJD offset, or empty.
 
     Returns:
         tuple: Working figure, residual figure, ``no_update`` for the
         overlay unless plotting itself fails, and interval pick-band
         metadata for clientside marking.
     """
+    ephemeris_props = {
+        "lc-processor-input-period.value",
+        "lc-processor-input-epoch.value",
+    }
+    if not fold and ctx.triggered and all(
+        item["prop_id"] in ephemeris_props for item in ctx.triggered
+    ):
+        return no_update, no_update, no_update, no_update
     filename = _ui_source_filename(ui_store) or upload_filename
     axis = normalize_time_axis_mode(time_axis_mode)
     domain_key = domain if domain in (DOMAIN_FLUX, DOMAIN_MAG) else DOMAIN_FLUX
@@ -2570,6 +2599,15 @@ def plot_working_and_residual(
         err = None if view.phot_err is None else np.asarray(view.phot_err, dtype=float)
         perm = np.asarray(view.perm_index, dtype=int)
         labels = raw_labels(view)
+        phase = None
+        if fold:
+            apply_export_ephemeris(lcd, period, epoch, display_epoch=DISPLAY_EPOCH_JD)
+            if lcd.period is None or not lcd.period > 0:
+                raise ValueError("Fold needs a period: enter P in the Ephemeris section.")
+            phase = np.asarray(
+                CurveDash.calc_phase(times, lcd.epoch, lcd.period, lcd.period_unit),
+                dtype=float,
+            )
         invert_y = view.active_domain == DOMAIN_MAG
         unit = (view.phot_unit or "").strip()
         if invert_y:
@@ -2637,13 +2675,15 @@ def plot_working_and_residual(
             show_intervals=draw_intervals,
             marked_interval_ids=marked_interval_ids,
             horizontal_interval_select=bool(interval_control),
+            phase=phase,
         )
-        apply_processor_zoom_store(
-            fig,
-            zoom,
-            time_axis_mode=axis,
-            domain=view.active_domain or domain_key,
-        )
+        if phase is None:
+            apply_processor_zoom_store(
+                fig,
+                zoom,
+                time_axis_mode=axis,
+                domain=view.active_domain or domain_key,
+            )
         residual = empty_figure(
             xaxis_title=time_axis_xaxis_title(axis, timescale, refposition),
             yaxis_title="Residual",
@@ -2663,7 +2703,7 @@ def plot_working_and_residual(
             labels_p2 = labels
             perm_p2 = perm
             x_range_jd = None
-            window = normalize_working_window(plot2_window)
+            window = None if fold else normalize_working_window(plot2_window)
             if window is not None:
                 times_p2, det_y, det_err = filter_plot_arrays_by_jd_window(
                     times,
@@ -2699,6 +2739,7 @@ def plot_working_and_residual(
                 source_index=perm_p2,
                 time_axis_mode=axis,
                 x_range_jd=x_range_jd,
+                phase=phase,
             )
         return fig, residual, no_update, pick_bands
     except Exception as exc:
@@ -2709,6 +2750,29 @@ def plot_working_and_residual(
             status_alert(str(exc), "warning"),
             no_update,
         )
+
+
+clientside_callback(
+    """function(contents) {
+        return contents ? false : window.dash_clientside.no_update;
+    }""",
+    Output("lc-processor-fold", "value"),
+    Input("lc-processor-upload-lc", "contents"),
+    prevent_initial_call=True,
+)
+
+
+clientside_callback(
+    """function(fold) {
+        const off = !!fold;
+        return [off, off, off, off];
+    }""",
+    Output("lc-processor-points-control", "disabled"),
+    Output("lc-processor-interval-control", "disabled"),
+    Output("lc-processor-t-min", "disabled"),
+    Output("lc-processor-t-max", "disabled"),
+    Input("lc-processor-fold", "value"),
+)
 
 
 @callback(

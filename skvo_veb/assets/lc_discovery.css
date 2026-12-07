@@ -135,6 +135,7 @@
 
 .lc-discovery-field-row-time .lc-discovery-field-input {
     grid-column: 1;
+    min-width: 5em;
     width: 100%;
 }
 
@@ -215,18 +216,19 @@
     line-height: 1.45;
 }
 
-/* Table takes all free width; Aladin keeps its own fixed width and wraps
- * under the table when the panel is too narrow for both. */
+/* Table is as wide as its columns; Aladin sits immediately after it.
+ * If the panel is too narrow for both, Aladin wraps underneath. */
 .lc-discovery-catalog-body-row {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
-    gap: var(--lc-discovery-space-md);
+    justify-content: flex-start;
+    gap: 0;
 }
 
 .lc-discovery-catalog-grid {
     flex: 1 1 28rem;
-    min-width: 0;
+    min-width: 28rem;
     height: var(--lc-discovery-panel-height);
     min-height: 0;
     overflow-x: auto;

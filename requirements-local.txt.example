@@ -3,5 +3,5 @@
 # sibling. MAVKA ticket M4: editable lc_approx sibling (import ila_code).
 # Use a relative path when the checkouts sit beside skvo_veb_2:
 -e ../volightcurve
--e ../lc_discovery
+-e ../lc_discovery_gaia_dr4/lc_discovery
 -e ../lc_approx

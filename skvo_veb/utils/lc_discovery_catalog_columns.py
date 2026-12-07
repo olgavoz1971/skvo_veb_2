@@ -66,7 +66,7 @@ _WIDTH_L = 84
 _WIDTH_XL = 110
 _EXTRA_COLUMN_WIDTH = 64
 _EXTRA_COLUMN_MIN_WIDTH = 44
-_EXTRA_COLUMN_MAX_WIDTH = 120
+_EXTRA_COLUMN_MAX_WIDTH = 140
 
 
 def _fixed_width(width: int) -> dict[str, int]:

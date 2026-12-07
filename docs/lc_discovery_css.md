@@ -144,6 +144,7 @@ Adjust those media-query blocks if the page feels too tall on a small monitor.
 - **Order:** Object (flexible, not pinned: pinning blocked row click selection) then Sep, Filter, provider extras, Type, RA, Dec,
   t_min, t_max, mag, N. Sep is not pinned.
 - **Unsorted icon** is off (`unSortIcon` removed) to save header width.
-- **Space split.** `.lc-discovery-catalog-body-row` is a flex row: the table takes all free width
-  (`flex: 1 1 28rem`), Aladin keeps a fixed width taken from `_LC_DISCOVERY_ALADIN_WIDTH` through the
-  `--lc-discovery-aladin-width` custom property, and wraps under the table when the panel is too narrow.
+- **Space split.** `.lc-discovery-catalog-body-row` is a flex row with no gap. The table is as wide
+  as its columns (`flex: 0 0 auto` plus the `maxWidth` cap). Aladin sits immediately after it. Aladin
+  keeps a fixed width from `_LC_DISCOVERY_ALADIN_WIDTH` and wraps under the table when the panel is too
+  narrow.
