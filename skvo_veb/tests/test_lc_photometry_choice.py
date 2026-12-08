@@ -30,11 +30,11 @@ _VOTABLE = """<?xml version="1.0" encoding="UTF-8"?>
 <TABLE>
 <DESCRIPTION>All registered flux and background columns are issued.</DESCRIPTION>
 <FIELD name="time" datatype="double" unit="d" ucd="time.epoch" ref="ts"/>
-<FIELD name="pdcsap_flux" datatype="double" unit="electron/s" ucd="phot.flux" ref="photcal_pdcsap_flux"/>
-<FIELD name="pdcsap_flux_err" datatype="double" unit="electron/s" ucd="stat.error;phot.flux" ref="photcal_pdcsap_flux"/>
-<FIELD name="sap_flux" datatype="double" unit="electron/s" ucd="phot.flux" ref="photcal_sap_flux"/>
-<FIELD name="sap_flux_err" datatype="double" unit="electron/s" ucd="stat.error;phot.flux" ref="photcal_sap_flux"/>
-<FIELD name="sap_bkg" datatype="double" unit="electron/s" ucd="instr.background"/>
+<FIELD name="pdcsap_flux" datatype="double" unit="count/s" ucd="phot.flux" ref="photcal_pdcsap_flux"/>
+<FIELD name="pdcsap_flux_err" datatype="double" unit="count/s" ucd="stat.error;phot.flux" ref="photcal_pdcsap_flux"/>
+<FIELD name="sap_flux" datatype="double" unit="count/s" ucd="phot.flux" ref="photcal_sap_flux"/>
+<FIELD name="sap_flux_err" datatype="double" unit="count/s" ucd="stat.error;phot.flux" ref="photcal_sap_flux"/>
+<FIELD name="sap_bkg" datatype="double" unit="count/s" ucd="instr.background"/>
 <DATA><TABLEDATA>
 <TR><TD>1.0</TD><TD>100.0</TD><TD>1.0</TD><TD>200.0</TD><TD>2.0</TD><TD>5.0</TD></TR>
 <TR><TD>1.1</TD><TD>101.0</TD><TD>1.1</TD><TD>201.0</TD><TD>2.1</TD><TD>5.0</TD></TR>
