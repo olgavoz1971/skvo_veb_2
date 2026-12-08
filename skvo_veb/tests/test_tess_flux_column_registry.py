@@ -9,7 +9,7 @@ from skvo_veb.utils.tess_flux_column_registry import (
     FLUX_METHOD_BACKGROUND,
     FLUX_METHOD_DEFAULT,
     UNIT_DIMENSIONLESS,
-    UNIT_PHYSICAL_ELECTRON_S,
+    UNIT_PHYSICAL_COUNT_S,
     apply_flux_column_selection,
     background_available,
     build_flux_radio_options,

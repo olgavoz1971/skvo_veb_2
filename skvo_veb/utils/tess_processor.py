@@ -9,6 +9,7 @@ from lightkurve import search_targetpixelfile, search_tesscut
 from astropy.table import Table
 
 from skvo_veb.utils import lightkurve_cache
+from skvo_veb.utils.mission_config.tess import electron_rate_as_count_rate
 from skvo_veb.utils import tess_cache as cache
 from skvo_veb.utils.my_tools import PipeException
 
@@ -170,7 +171,8 @@ def process_lightcurve_computation(pixel_data_path, mask_list, sub_bkg,
     # lc = lc[quality_mask]
 
     jd = lc.time.value
-    flux_unit = str(lc.flux.unit)
+    # Electrons per second are labelled count/s (mission_config.tess.electron_rate_as_count_rate).
+    flux_unit = electron_rate_as_count_rate(lc.flux.unit) or str(lc.flux.unit)
     flux_err = lc.flux_err
     flux_correction = []
 

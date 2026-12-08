@@ -58,7 +58,13 @@ TESS_TIMEORIGIN = 2457000.0  # Lightkurve BTJD offset (ingest/plot only; not VOT
 TESS_ELECTRON_S_ZERO_POINT_REF_MAG = 20.44
 TESS_ELECTRON_S_ZERO_POINT_REF_MAG_UNCERTAINTY = 0.05
 TESS_ELECTRON_S_ZERO_POINT_FLUX = 1.0
-TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT = "electron s-1"
+# Photoelectrons per second are written as "count/s" (a VOUnits 1.1 unit), on the flux
+# columns and on this zero point alike, as lc_discovery's TESS and Kepler/K2 providers do.
+# An unquoted "electron" (Lightkurve's "electron / s", written by Astropy as
+# "electron.s-1") makes Astropy reject the quoted 'electron' of Gaia DR4 files for the
+# rest of the process once such a file is read (volightcurve docs/known_issues.md,
+# issue 5). See electron_rate_as_count_rate().
+TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT = "count/s"
 TESS_ELECTRON_S_ZERO_POINT_SOURCE_URL = (
     "https://tess.mit.edu/public/tesstransients/pages/readme.html"
 )
@@ -226,11 +232,35 @@ tess_filter_group_meta = filter_group_meta
 resolve_tess_photcal = resolve_photcal
 
 
+def electron_rate_as_count_rate(flux_unit) -> str | None:
+    """Returns ``count/s`` for a flux unit equivalent to electrons per second.
+
+    Lightkurve gives TESS flux in Astropy's ``electron / s``. The values stay;
+    only the unit label becomes ``TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT`` (see the
+    comment there).
+
+    Args:
+        flux_unit: Astropy unit or unit string.
+
+    Returns:
+        str or None: ``count/s`` when the unit is equivalent to electron / s,
+        else ``None``.
+    """
+    try:
+        unit = u.Unit(flux_unit)
+    except (ValueError, TypeError):
+        return None
+    if unit.is_equivalent(u.electron / u.s):
+        return TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT
+    return None
+
+
 def serialise_lightkurve_flux_unit(lightkurve_flux_unit) -> str | None:
     """Serialises a Lightkurve flux unit, treating ppm as dimensionless.
 
-    Physical units (for example electron / s) are kept. ``ppm`` is a
-    dimensionless relative scale, so it is stored as ``None``.
+    Electrons per second become ``count/s`` (``electron_rate_as_count_rate``);
+    other physical units are kept. ``ppm`` is a dimensionless relative scale,
+    so it is stored as ``None``.
 
     Args:
         lightkurve_flux_unit: Unit object or string from the downloaded product.
@@ -241,6 +271,9 @@ def serialise_lightkurve_flux_unit(lightkurve_flux_unit) -> str | None:
     label = to_internal(lightkurve_flux_unit)
     if label is None:
         return None
+    count_rate = electron_rate_as_count_rate(lightkurve_flux_unit)
+    if count_rate is not None:
+        return count_rate
     compact = str(label).strip().lower().replace("_", " ")
     if compact in {"ppm", "1e-6"} or "parts per million" in compact:
         return None
@@ -435,7 +468,7 @@ def attach_cutout_export_provenance(lcd) -> None:
     zp_err = TESS_ELECTRON_S_ZERO_POINT_REF_MAG_UNCERTAINTY
     calibration_note = (
         f" Magnitudes use the TESS instrument zero point of {zp} mag at "
-        f"1 {TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT} "
+        f"1 {TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT} (photoelectrons per second) "
         f"(TESS Instrument Handbook; {TESS_ELECTRON_S_ZERO_POINT_SOURCE_URL}). "
         f"The zero-point uncertainty is {zp_err} mag. This is a user-mask "
         "aperture sum, not SPOC pipeline photometry; crowding and background "

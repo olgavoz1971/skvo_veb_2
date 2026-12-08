@@ -71,7 +71,7 @@ def test_resolve_photcal_spoc_archive():
     photcal = resolve_photcal(["SPOC"])
     assert photcal[PHOTCAL_KEY_ZP_MAG] == TESS_ELECTRON_S_ZERO_POINT_REF_MAG
     assert photcal[PHOTCAL_KEY_ZP_FLUX] == 1.0
-    assert photcal[PHOTCAL_KEY_ZP_FLUX_UNIT] == "electron s-1"
+    assert photcal[PHOTCAL_KEY_ZP_FLUX_UNIT] == "count/s"
 
 
 def test_resolve_photcal_qlp_without_tess_mag_passband_only():
@@ -128,13 +128,13 @@ def test_tasoc_rejects_magnitude_conversion():
 
 
 def test_archive_flux_unit_ppm_is_dimensionless():
-    """FITS ppm is stored as dimensionless; electron / s is kept."""
+    """FITS ppm is stored as dimensionless; electron / s is labelled count/s."""
     from astropy import units as u
 
     from skvo_veb.utils.mission_config.tess import archive_flux_unit_for_pipeline
 
     assert archive_flux_unit_for_pipeline(["TASOC"], u.Unit("ppm")) is None
-    assert archive_flux_unit_for_pipeline(["TASOC"], u.electron / u.s) == "electron / s"
+    assert archive_flux_unit_for_pipeline(["TASOC"], u.electron / u.s) == "count/s"
     assert archive_flux_unit_for_pipeline(["QLP"], u.Unit("ppm")) is None
 
 

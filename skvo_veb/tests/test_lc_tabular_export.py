@@ -21,7 +21,7 @@ def _sample_lcd():
         name='TIC 123',
         lookup_name='Target A',
         active_domain=DOMAIN_FLUX,
-        flux_unit='electron s-1',
+        flux_unit='count/s',
     )
     lcd.metadata['ra'] = 10.5
     lcd.metadata['dec'] = -20.25

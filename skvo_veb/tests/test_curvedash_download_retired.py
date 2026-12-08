@@ -17,7 +17,7 @@ def test_curvedash_download_is_retired():
         flux=np.array([1.0, 1.1]),
         flux_err=np.array([0.01, 0.01]),
         active_domain=DOMAIN_FLUX,
-        flux_unit="electron s-1",
+        flux_unit="count/s",
     )
     with pytest.raises(PipeException, match="export_curvedash") as exc_info:
         lcd.download("ascii.ecsv")

@@ -16,7 +16,7 @@ from volightcurve.lightcurve import VOLightCurve
 
 
 def test_cutout_export_includes_instrument_zero_point():
-    """Cutout export includes the shared electron s-1 zero point and provenance."""
+    """Cutout export includes the shared instrument zero point (1 count/s) and provenance."""
     jd = np.array([2459000.1, 2459000.2, 2459000.3])
     flux = np.array([1200.5, 1201.2, 1199.8])
     flux_err = np.array([10.0, 11.0, 9.5])
@@ -31,7 +31,7 @@ def test_cutout_export_includes_instrument_zero_point():
         lookup_name="My Star",
         time_unit="d",
         timescale="tdb",
-        flux_unit="e-/s",
+        flux_unit="count/s",
         flux_correction="backgrounded flattened",
         active_domain=DOMAIN_FLUX,
     )
@@ -59,8 +59,11 @@ def test_cutout_export_includes_instrument_zero_point():
     assert 'name="label"' in xml
     assert 'timeorigin="2400000.5"' in xml
 
+    assert "electron" not in " ".join(re.findall(r'unit="([^"]*)"', xml))
+
     volc = VOLightCurve(io.BytesIO(export_curvedash(lcd, 'votable_binary')))
     assert volc.timesys.jd0 == 2400000.5
+    assert volc.calibration_problems() == {}
     time_col = "obs_time" if "obs_time" in volc.table.colnames else "jd"
     np.testing.assert_allclose(volc[time_col], jd - 2400000.5)
 

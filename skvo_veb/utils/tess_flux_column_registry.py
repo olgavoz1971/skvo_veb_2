@@ -19,7 +19,8 @@ FLUX_METHOD_BACKGROUND = "background"
 CALIBRATION_PHYSICAL = "physical"
 CALIBRATION_NORMALIZED_CATALOG = "normalized_catalog"
 
-UNIT_PHYSICAL_ELECTRON_S = "electron s-1"
+# Photoelectrons per second, labelled as in mission_config.tess.TESS_ELECTRON_S_ZERO_POINT_FLUX_UNIT.
+UNIT_PHYSICAL_COUNT_S = "count/s"
 UNIT_DIMENSIONLESS = None
 
 
