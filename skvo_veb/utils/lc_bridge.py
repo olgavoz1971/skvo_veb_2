@@ -1019,6 +1019,64 @@ def _jd0_from_packet_meta(meta: dict) -> float:
     return float(meta["jd0"])
 
 
+def parse_unit_text(unit_str):
+    """Parses a stored unit label without inventing a unit.
+
+    1. Absent or dimensionless (``to_internal`` gives ``None``): returns ``None``.
+    2. Astropy generic syntax: every label this application stores parses here
+       (``count/s``, ``electron s-1``, ``electron / s``, ``d``, ``Jy``, ``mag``).
+    3. Only for quoted VOUnit text (``'electron'.s**-1``), which the generic syntax
+       cannot read: VOUnit syntax. Not for other text: Astropy 6.1.7 would invent
+       units for garbage such as ``foo/s`` in VOUnit syntax; 8.0.3 rejects them.
+       An unquoted ``electron`` never reaches VOUnit here, so the quoted
+       ``'electron'`` of Gaia DR4 files stays parsable in this process
+       (volightcurve docs/known_issues.md, issue 5).
+
+    Args:
+        unit_str: Unit label (string, Astropy unit or ``None``).
+
+    Returns:
+        astropy.units.UnitBase or None: The unit, ``None`` when absent or dimensionless.
+
+    Raises:
+        ValueError: When the label is not a unit in either syntax.
+    """
+    internal = to_internal(unit_str)
+    if internal is None:
+        return None
+    try:
+        return u.Unit(internal)
+    except (ValueError, TypeError):
+        pass
+    if "'" in internal:
+        try:
+            return u.Unit(internal, format="vounit")
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"unit {internal!r} cannot be parsed: {exc}") from exc
+    raise ValueError(f"unit {internal!r} cannot be parsed")
+
+
+def _export_column_unit(unit_str):
+    """Returns the unit of an exported photometry column; never drops the label.
+
+    A label that ``parse_unit_text`` cannot read is written as given (Astropy
+    ``UnrecognizedUnit``, which volightcurve writes verbatim) with a warning. A
+    conversion that needs the unit reports it then.
+
+    Args:
+        unit_str: Stored unit label (not ``None``).
+
+    Returns:
+        astropy.units.UnitBase: Parsed unit, or the label as an unrecognised unit.
+    """
+    try:
+        unit = parse_unit_text(unit_str)
+    except ValueError as exc:
+        logger.warning("Photometric unit written as given, it cannot be parsed: %s", exc)
+        return u.Unit(str(unit_str).strip(), parse_strict="silent")
+    return unit if unit is not None else u.dimensionless_unscaled
+
+
 def _unit_to_storage_string(unit) -> str | None:
     """Serialises an Astropy unit for CurveDash metadata storage.
 
@@ -1861,12 +1919,10 @@ def curvedash_to_table(lcd) -> Table:
 
     phot_unit = lcd.phot_unit
     if phot_unit:
-        try:
-            t_out['phot'].unit = u.Unit(phot_unit)
-            if 'flux_error' in t_out.colnames:
-                t_out['flux_error'].unit = u.Unit(phot_unit)
-        except ValueError:
-            logger.warning('Could not assign photometric unit %s during export.', phot_unit)
+        unit = _export_column_unit(phot_unit)
+        t_out['phot'].unit = unit
+        if 'flux_error' in t_out.colnames:
+            t_out['flux_error'].unit = unit
 
     meta_export = {}
     if lcd.metadata:
@@ -1980,13 +2036,10 @@ def curvedash_to_tabular_table(lcd) -> Table:
 
     phot_unit = lcd.phot_unit
     if phot_unit or is_mag:
-        try:
-            unit = u.mag if is_mag else u.Unit(phot_unit)
-            tab[phot_name].unit = unit
-            if err_name in tab.colnames:
-                tab[err_name].unit = unit
-        except (ValueError, u.UnitsError, u.UnitTypeError):
-            logger.warning("Could not assign photometric units during tabular export.")
+        unit = u.mag if is_mag else _export_column_unit(phot_unit)
+        tab[phot_name].unit = unit
+        if err_name in tab.colnames:
+            tab[err_name].unit = unit
 
     if lcd.label is not None and "label" in lcd.lightcurve.columns:
         labels = lcd.lightcurve["label"].values[keep]

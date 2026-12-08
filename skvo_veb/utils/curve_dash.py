@@ -27,7 +27,7 @@ from skvo_veb.utils.lc_config import (
     DOMAIN_FLUX,
     DOMAIN_MAG,
 )
-from skvo_veb.utils.lc_bridge import photcal_from_metadata
+from skvo_veb.utils.lc_bridge import parse_unit_text, photcal_from_metadata
 from volightcurve.vo_unit_codec import to_display, to_internal
 
 from astropy import units as u
@@ -40,20 +40,26 @@ def astropy_init(unit_str: str | None):
     """Initialises an Astropy Unit from a string representation.
 
     Empty / ``None`` / Astropy ``---`` map to dimensionless (see ``vo_unit_codec``).
+    A label that is not a unit raises instead of becoming dimensionless: a silent
+    dimensionless flux would convert against a dimensionless zero point with the
+    wrong unit. Parsing rules: ``lc_bridge.parse_unit_text``.
 
     Args:
         unit_str (str, optional): The string representing the physical unit.
 
     Returns:
         astropy.units.Unit: The initialised Astropy Unit object.
+
+    Raises:
+        PipeException: When the label cannot be parsed as a unit.
     """
-    internal = to_internal(unit_str)
-    if internal is None:
-        return u.Unit()
     try:
-        return u.Unit(internal)
-    except Exception:
-        return u.Unit()
+        unit = parse_unit_text(unit_str)
+    except ValueError as exc:
+        raise PipeException(
+            f"The {exc}. Correct it in the Calibration section."
+        ) from exc
+    return u.Unit() if unit is None else unit
 
 
 class CurveDash:
