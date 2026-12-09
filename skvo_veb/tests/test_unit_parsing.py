@@ -2,7 +2,7 @@
 
 ``parse_unit_text`` (lc_bridge) reads the generic Astropy syntax first and falls
 back to VOUnit only for text with quoted symbols such as ``'electron'.s**-1``
-(VOUnits 1.1, section 2.2). Conversion refuses a unit it cannot parse; export
+(VOUnits 1.1, section 2.11). Conversion refuses a unit it cannot parse; export
 keeps the text as given, so the file still says what the source said.
 """
 
