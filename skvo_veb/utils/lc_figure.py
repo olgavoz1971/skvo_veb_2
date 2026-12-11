@@ -24,6 +24,7 @@ from skvo_veb.utils.lc_interaction import (
     trace_selected_indices_from_column,
 )
 from skvo_veb.utils.my_tools import safe_none
+from volightcurve import astropy_time_scale
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,11 @@ def format_timesys_axis_suffix(
 ) -> str:
     """Builds a parenthetical TIMESYS annotation for plot axis titles.
 
+    A value declared as the IVOA term ``UNKNOWN`` is shown in words, so the title
+    does not read like a bug: ``" (time scale not stated, BARYCENTER)"``,
+    ``" (UTC, ref. position not stated)"``, and ``" (time system not stated)"``
+    when both are ``UNKNOWN``. An absent value is left out, as before.
+
     Args:
         timescale (str, optional): ``TIMESYS/@timescale`` (for example ``TCB``).
         refposition (str, optional): ``TIMESYS/@refposition`` (for example ``BARYCENTER``).
@@ -45,11 +51,15 @@ def format_timesys_axis_suffix(
     Returns:
         str: ``" (TCB, BARYCENTER)"`` or ``""`` when no metadata is available.
     """
+    scale = str(timescale).strip().upper() if timescale else ""
+    position = str(refposition).strip().upper() if refposition else ""
+    if scale == "UNKNOWN" and position == "UNKNOWN":
+        return " (time system not stated)"
     parts = []
-    if timescale:
-        parts.append(str(timescale).strip().upper())
-    if refposition:
-        parts.append(str(refposition).strip().upper())
+    if scale:
+        parts.append("time scale not stated" if scale == "UNKNOWN" else scale)
+    if position:
+        parts.append("ref. position not stated" if position == "UNKNOWN" else position)
     if not parts:
         return ""
     return f" ({', '.join(parts)})"
@@ -58,18 +68,23 @@ def format_timesys_axis_suffix(
 def _astropy_scale_for_timesys(timescale: str | None) -> str | None:
     """Maps VOTable ``TIMESYS/@timescale`` to an Astropy ``Time`` scale when supported.
 
+    The rule is volightcurve's (``astropy_time_scale``): the IVOA term ``UNKNOWN`` becomes
+    Astropy ``local`` (dates can be drawn, but not converted to another scale); any other
+    value must be an Astropy time scale. Text that is absent or not a time scale (legacy
+    ``hjd`` / ``bjd``) gives ``None``: the date is then drawn without a scale, as before.
+
     Args:
         timescale (str, optional): TIMESYS timescale string from ingest.
 
     Returns:
-        str or None: Lower-case Astropy scale, or ``None`` when unsupported/absent.
+        str or None: Astropy scale, or ``None`` when absent or not a time scale.
     """
-    if not timescale:
+    if not timescale or not str(timescale).strip():
         return None
-    scale = str(timescale).strip().lower()
-    if scale in ("hjd", "bjd"):
+    try:
+        return astropy_time_scale(timescale)
+    except ValueError:
         return None
-    return scale
 
 
 def time_axis_xaxis_title(
