@@ -18,9 +18,6 @@ from lc_discovery.providers.gaia_dr3_aip.vari_metadata import (
     route_sources_by_vari_table,
 )
 from lc_discovery.tap.dialect import TapQueryDialect
-from skvo_veb.utils.lc_discovery_time_bounds import DiscoveryTimeBounds
-from skvo_veb.utils.lc_discovery_search import run_catalog_search_for_mission
-from skvo_veb.utils.my_tools import PipeException
 
 SAMPLE_SOURCE_ID = 10655814178816
 
@@ -220,14 +217,3 @@ def test_aip_raw_file_drops_bp_rows_with_nan_time_or_mag():
     assert len(volc) < 34
     assert len(volc) == 32
 
-
-def test_aip_discovery_rejects_time_window_filter():
-    """Gaia AIP does not support discovery-time filtering by catalogue coverage."""
-    with pytest.raises(PipeException, match="does not support filtering catalogue"):
-        run_catalog_search_for_mission(
-            config.PROVIDER_ID,
-            "346.345 47.676",
-            "10",
-            "arcsec",
-            time_bounds=DiscoveryTimeBounds(time_start_mjd=57000.0, time_end_mjd=58000.0),
-        )

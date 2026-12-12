@@ -116,14 +116,6 @@ def test_gaia_veb_catalog_columns():
     assert "n_points" in fields
 
 
-def test_gaia_ari_catalog_columns():
-    """Gaia ARI includes type but not time-filter columns or N at discovery."""
-    fields = _fields(catalog_column_defs_for_mission("gaia_dr3_ari"))
-    assert "object_class" in fields
-    assert "t_min" not in fields
-    assert "n_points" not in fields
-
-
 def test_numeric_catalog_columns_use_display_formatters_and_raw_export():
     """Numeric columns format for display but export full-precision row values."""
     column_defs = catalog_column_defs_for_mission("gaia_dr3_veb")

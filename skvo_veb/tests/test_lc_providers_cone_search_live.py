@@ -20,15 +20,15 @@ CONE_RADIUS_ARCSEC = 10.0
 # Providers expected to return three band rows for the AA And test field.
 _PROVIDERS_WITH_KNOWN_HITS = frozenset(
     {
-        "gaia_dr3_aip",
-        "gaia_dr3_ari",
         "gaia_dr3_veb",
     }
 )
 
 
 def _cone_capable_mission_ids() -> list[str]:
-    """Returns registered mission slugs that advertise cone search support.
+    """Returns visible registered mission slugs that advertise cone search support.
+
+    Hidden plugins are not tested.
 
     Returns:
         list[str]: Sorted mission identifiers.
@@ -36,7 +36,7 @@ def _cone_capable_mission_ids() -> list[str]:
     return sorted(
         mission_id
         for mission_id, provider in PROVIDERS.items()
-        if provider.capabilities.supports_cone_search
+        if provider.capabilities.supports_cone_search and not provider.hidden
     )
 
 
