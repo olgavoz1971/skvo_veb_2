@@ -16,8 +16,9 @@ from importlib.metadata import version as _package_version
 from lc_discovery import fetch
 from skvo_veb.utils.curve_dash import CurveDash
 from skvo_veb.utils.lc_bridge import (
-    list_photometry_candidates,
-    valid_photometry_row_mask,
+    ColumnChoice,
+    choose_columns,
+    drop_rows_empty_in_choice,
     volc_to_curvedash,
 )
 from skvo_veb.utils.lc_config import JD_TO_MJD
@@ -189,23 +190,6 @@ def _volc_filename_from_catalog_row(catalog_row: dict) -> str:
     return sanitize_filename('_'.join(name_parts)) + '.vot'
 
 
-def drop_invalid_photometry_rows(lcd: CurveDash) -> None:
-    """Removes rows with missing photometry in the lightcurve's active domain.
-
-    Flux-native curves drop rows with non-finite or masked ``flux``; magnitude-native
-    curves drop rows with non-finite or masked ``mag``. Uncertainty columns are not
-    used for this decision. Uses the same rule as export via ``valid_photometry_row_mask``.
-
-    Args:
-        lcd (CurveDash): Loaded lightcurve instance to mutate in place.
-    """
-    if lcd.lightcurve is None:
-        return
-
-    keep = valid_photometry_row_mask(lcd)
-    lcd.lightcurve = lcd.lightcurve.loc[keep].reset_index(drop=True)
-
-
 def apply_catalog_folding_hints(lcd: CurveDash, catalog_row: dict) -> None:
     """Applies optional standard catalogue folding hints onto ``CurveDash``.
 
@@ -225,52 +209,34 @@ def apply_catalog_folding_hints(lcd: CurveDash, catalog_row: dict) -> None:
         lcd.epoch = time_offset_to_absolute_jd(float(epoch), JD_TO_MJD)
 
 
-def photometry_select_options(candidates: list[dict] | None) -> list[dict]:
-    """Builds ``dbc.Select`` options for the photometry-column dropdown.
-
-    Args:
-        candidates (list[dict], optional): Output of ``list_photometry_candidates``.
-
-    Returns:
-        list[dict]: Options with ``value`` the column name and ``label`` made
-        of the column name, the unit, and the filter when known.
-    """
-    options = []
-    for cand in candidates or []:
-        details = [part for part in (cand.get('unit'), cand.get('filter')) if part]
-        label = cand['column']
-        if details:
-            label = f"{label} ({', '.join(details)})"
-        options.append({'label': label, 'value': cand['column']})
-    return options
-
-
-def curvedash_with_candidates(
+def curvedash_with_choice(
     catalog_row: dict,
     *,
     force_refresh: bool = False,
-    primary_col: str | None = None,
-) -> tuple[CurveDash, list[dict], str | None]:
-    """Fetches one catalogue row and builds ``CurveDash`` on the chosen column.
+    photometry: str | None = None,
+    time: str | None = None,
+    label: str | None = None,
+) -> tuple[CurveDash, ColumnChoice]:
+    """Fetches one catalogue row and builds ``CurveDash`` on the chosen columns.
 
-    The VOTable is parsed once here; the photometry column is chosen at this
-    point (the default rule when ``primary_col`` is ``None``), so ``CurveDash``
-    only ever holds one photometry series.
+    The columns come from ``choose_columns``, the same rule as the upload pages.
+    Rows empty in the chosen time or photometry are dropped and counted
+    (``drop_rows_empty_in_choice``); the readiness report on the curve carries the
+    counts, so the page can say so.
 
     Args:
         catalog_row (dict): One AgGrid catalogue row dict with ``lc_key``.
         force_refresh (bool): When true, bypass any provider-side cache.
-        primary_col (str, optional): Photometry column chosen by the user.
+        photometry (str, optional): Photometry column picked by the user.
+        time (str, optional): Time column picked by the user.
+        label (str, optional): Label column picked by the user, or ``NO_LABEL``.
 
     Returns:
-        tuple: ``(lcd, candidates, column)``: the lightcurve, the choosable
-        photometry columns (see ``list_photometry_candidates``) and the name
-        of the column that was used (``None`` when the table has no listed
-        candidate, for example a legacy ``phot`` column).
+        tuple: ``(lcd, choice)``: the lightcurve and the ``ColumnChoice`` used.
 
     Raises:
-        PipeException: When the row is incomplete or fetch fails.
-        ValueError: When ``primary_col`` is not a photometry column.
+        PipeException: When the row is incomplete, fetch fails, no row is left, or
+            a picked column is not a candidate.
     """
     lc_key = catalog_row.get('lc_key')
     if not lc_key:
@@ -280,18 +246,18 @@ def curvedash_with_candidates(
         lc_key,
         force_refresh=force_refresh,
     )
-    candidates = list_photometry_candidates(volc)
-    default_col = next((c['column'] for c in candidates if c['default']), None)
-    explicit = None if primary_col in (None, default_col) else primary_col
+    try:
+        choice = choose_columns(volc, photometry=photometry, time=time, label=label)
+    except ValueError as exc:
+        raise PipeException(str(exc)) from exc
+    drop_rows_empty_in_choice(volc, choice)
     lcd = volc_to_curvedash(
         volc,
         _volc_filename_from_catalog_row(catalog_row),
-        preserve_photcal=True,
-        primary_col=explicit,
+        choice=choice,
     )
     apply_catalog_folding_hints(lcd, catalog_row)
-    drop_invalid_photometry_rows(lcd)
-    return lcd, candidates, (primary_col or default_col)
+    return lcd, choice
 
 
 def curvedash_from_catalog_row(
@@ -311,7 +277,7 @@ def curvedash_from_catalog_row(
     Raises:
         PipeException: When the row is incomplete or fetch fails.
     """
-    lcd, _candidates, _column = curvedash_with_candidates(
+    lcd, _choice = curvedash_with_choice(
         catalog_row,
         force_refresh=force_refresh,
     )

@@ -49,12 +49,22 @@ from skvo_veb.utils.lc_discovery_aladin import (
 )
 from skvo_veb.utils.lc_discovery_load import (
     catalog_row_for_lc_key,
-    curvedash_with_candidates,
+    curvedash_with_choice,
     discovery_export_basename,
     fetch_discovery_votable_bytes,
     mission_id_from_catalog_row,
-    photometry_select_options,
 )
+from skvo_veb.components.column_choice import (
+    changed_control,
+    column_choice_controls,
+    column_choice_ids,
+    column_choice_outputs,
+    column_choice_payload,
+    column_request,
+)
+from skvo_veb.utils.lc_bridge import column_choice_message
+from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
+from skvo_veb.utils.lc_readiness import rows_skipped_message
 from skvo_veb.utils.lc_discovery_catalog_columns import (
     catalog_column_defs_for_mission,
     empty_discovery_catalog_column_defs,
@@ -111,6 +121,8 @@ group_label_font_size = '1.2em'
 
 
 LC_DISCOVERY_PAGE_NAMESPACE = 'lc_discovery'
+_COLUMN_PREFIX = 'lc-discovery'
+_COLUMN_IDS = column_choice_ids(_COLUMN_PREFIX)
 DISPLAY_EPOCH_JD = DEFAULT_EPOCH_JD
 
 LC_DISCOVERY_CATALOG_DEFAULT_COL_DEF = {
@@ -774,21 +786,12 @@ def _lightcurve_tools_panel():
             #     style={'display': 'flex', 'justify-content': 'center'},
             # ),
             html.Div(
-                [
-                    dbc.Label(
-                        'Photometry column',
-                        html_for='lc_discovery_photometry_select', # lll
-                        style={'display': 'block', 'padding': '2px',
-                                'font-size': group_label_font_size},
-                        # className='lc-discovery-photometry-label',
-                    ),
-                    dbc.Select(
-                        id='lc_discovery_photometry_select',
-                        options=[],
-                        value=None,
-                        size='sm',
-                    ),
-                ],
+                column_choice_controls(
+                    _COLUMN_PREFIX,
+                    label_class='',
+                    label_style={'display': 'block', 'padding': '2px',
+                                 'font-size': group_label_font_size},
+                ),
                 id='lc_discovery_photometry_block',
                 className='lc-discovery-photometry-block',
                 style={'display': 'none'},
@@ -1708,7 +1711,7 @@ def fetch_lc_discovery_lightcurve(
 ):
     """Fetches the highlighted catalogue row via the public ``fetch`` API.
 
-    ``curvedash_with_candidates`` calls ``lc_discovery.fetch`` and converts
+    ``curvedash_with_choice`` calls ``lc_discovery.fetch`` and converts
     VOTable bytes through ``VOLightCurve``. The resulting ``CurveDash`` is held
     in the per-session plot store for interactive tools. The choosable
     photometry columns go to ``store_lc_discovery_photometry_choice``.
@@ -1783,15 +1786,14 @@ def fetch_lc_discovery_lightcurve(
     fold_warning_style = {'display': 'none'}
 
     try:
-        lcd, candidates, chosen_column = curvedash_with_candidates(
+        lcd, choice = curvedash_with_choice(
             catalog_row,
             force_refresh=force_refresh,
         )
         photometry_choice = {
             'lc_key': lc_key,
             'catalog_row': catalog_row,
-            'candidates': candidates,
-            'value': chosen_column,
+            'choice': column_choice_payload(choice),
         }
         lcd.folded_view = bool(phase_view)
 
@@ -1817,7 +1819,7 @@ def fetch_lc_discovery_lightcurve(
         logger.info("Discovery lightcurve fetch succeeded: %s", status_line)
 
         return dict(
-            plot_alert_message=None,
+            plot_alert_message=_column_choice_alert(lcd, choice),
             fold_controls_style=fold_controls_style,
             fold_warning_style=fold_warning_style,
             user_tab_id=user_tab_id,
@@ -2142,36 +2144,56 @@ def toggle_lc_discovery_mag_view(show_magnitude, user_tab_id):
             return no_update, False
 
 
+def _column_choice_alert(lcd: CurveDash, choice):
+    """Says which time column was used and how many rows were skipped, if anything.
+
+    Args:
+        lcd (CurveDash): Freshly built lightcurve with its readiness report.
+        choice (ColumnChoice): Columns used.
+
+    Returns:
+        dash component or None: Info alert, or ``None`` when there is nothing to say.
+    """
+    parts = [
+        column_choice_message(choice),
+        rows_skipped_message((lcd.metadata or {}).get(METADATA_KEY_READINESS)),
+    ]
+    text = ' '.join(part for part in parts if part)
+    return status_alert(text, 'info') if text else None
+
+
 @callback(
-    Output('lc_discovery_photometry_select', 'options'),
-    Output('lc_discovery_photometry_select', 'value'),
+    Output(_COLUMN_IDS['photometry'], 'options'),
+    Output(_COLUMN_IDS['photometry'], 'value'),
+    Output(_COLUMN_IDS['time'], 'options'),
+    Output(_COLUMN_IDS['time'], 'value'),
+    Output(_COLUMN_IDS['label'], 'options'),
+    Output(_COLUMN_IDS['label'], 'value'),
+    Output(_COLUMN_IDS['error'], 'children'),
     Output('lc_discovery_photometry_block', 'style'),
     Input('store_lc_discovery_photometry_choice', 'data'),
     State('store_lc_discovery_user_tab_id', 'data'),
 )
-def show_lc_discovery_photometry_select(choice, user_tab_id):
-    """Fills the photometry-column dropdown from the stored candidates.
+def show_lc_discovery_column_choice(stored, user_tab_id):
+    """Fills the column selects from the stored choice of the loaded curve.
 
-    The dropdown is shown only when the loaded lightcurve offers more than one
-    photometry column and a working curve is cached for this session.
+    The controls are shown whenever a working curve is cached for this session.
 
     Args:
-        choice (dict, optional): ``store_lc_discovery_photometry_choice`` data
-            (``candidates`` and the active ``value``).
+        stored (dict, optional): ``store_lc_discovery_photometry_choice`` data
+            (``catalog_row`` and ``choice``, a ``column_choice_payload``).
         user_tab_id (str, optional): Session cache key.
 
     Returns:
-        tuple: Select options, selected column, and the block style.
+        tuple: Column select options and values, the error-column text, and the
+        block style.
     """
     hidden = {'display': 'none'}
-    if not choice or not user_tab_id:
-        return [], None, hidden
+    if not stored or not stored.get('choice') or not user_tab_id:
+        return (*column_choice_outputs(None), hidden)
     if not has_cached_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id):
-        return [], None, hidden
-    candidates = choice.get('candidates') or []
-    if len(candidates) < 2:
-        return [], None, hidden
-    return photometry_select_options(candidates), choice.get('value'), {}
+        return (*column_choice_outputs(None), hidden)
+    return (*column_choice_outputs(stored['choice']), {})
 
 
 @callback(
@@ -2180,59 +2202,77 @@ def show_lc_discovery_photometry_select(choice, user_tab_id):
     Output('store_lc_discovery_selected_perm', 'data', allow_duplicate=True),
     Output('store_lc_discovery_zoom', 'data', allow_duplicate=True),
     Output('lc_discovery_photometry_spinner_target', 'children'),
-    Input('lc_discovery_photometry_select', 'value'),
+    Input(_COLUMN_IDS['photometry'], 'value'),
+    Input(_COLUMN_IDS['time'], 'value'),
+    Input(_COLUMN_IDS['label'], 'value'),
     State('store_lc_discovery_photometry_choice', 'data'),
     State('store_lc_discovery_user_tab_id', 'data'),
     prevent_initial_call=True,
 )
-def change_lc_discovery_photometry_column(column, choice, user_tab_id):
-    """Rebuilds the working curve on the photometry column chosen by the user.
+def change_lc_discovery_columns(photometry, time, label, stored, user_tab_id):
+    """Rebuilds the working curve on the columns chosen by the user.
 
     The cached VOTable is parsed again and ``CurveDash`` is rebuilt on the new
-    column. Point edits are dropped (the valid rows differ between columns);
+    columns. Point edits are dropped (the valid rows differ between columns);
     period, epoch, and the fold flag are kept from the previous curve.
 
     Args:
-        column (str, optional): Column selected in the dropdown.
-        choice (dict, optional): ``store_lc_discovery_photometry_choice`` data
-            (``catalog_row``, ``candidates``, active ``value``).
+        photometry (str, optional): Photometry select value.
+        time (str, optional): Time select value.
+        label (str, optional): Label select value.
+        stored (dict, optional): ``store_lc_discovery_photometry_choice`` data
+            (``catalog_row`` and ``choice``).
         user_tab_id (str, optional): Session cache key.
 
     Returns:
-        tuple: New revision token, updated choice, cleared selection, cleared
+        tuple: New revision token, updated store, cleared selection, cleared
         zoom, and an empty child for the spinner slot (the spinner shows while
         this callback runs).
 
     Raises:
-        PreventUpdate: When nothing changes (same column or no curve loaded).
+        PreventUpdate: When nothing changes (the selects show the current choice,
+            or no curve is loaded).
     """
-    if not column or not choice or not user_tab_id:
+    if not stored or not stored.get('choice') or not user_tab_id:
         raise PreventUpdate
-    if column == choice.get('value'):
+    request = column_request(
+        changed_control(_COLUMN_PREFIX, ctx.triggered_id),
+        photometry,
+        time,
+        label,
+        stored['choice'],
+    )
+    if request is None:
         raise PreventUpdate
     try:
         previous = CurveDash.from_serialized(
             read_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id)
         )
-        lcd, _candidates, used_column = curvedash_with_candidates(
-            choice['catalog_row'],
-            primary_col=column,
+        lcd, choice = curvedash_with_choice(
+            stored['catalog_row'],
+            photometry=request[0],
+            time=request[1],
+            label=request[2],
         )
         lcd.period = previous.period
         lcd.period_unit = previous.period_unit
         lcd.epoch = previous.epoch
         lcd.folded_view = previous.folded_view
         write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
-        set_props('lc_discovery_plot_alert', {'children': None})
-        logger.info('Discovery photometry column changed to %s.', used_column)
-        return _bump_lc_revision(), {**choice, 'value': used_column}, [], None, ''
+        set_props('lc_discovery_plot_alert', {'children': _column_choice_alert(lcd, choice)})
+        logger.info('Discovery columns changed to %s.', request)
+        updated = {**stored, 'choice': column_choice_payload(choice)}
+        return _bump_lc_revision(), updated, [], None, ''
     except Exception as exc:
-        logger.warning('lightcurve_discovery.change_lc_discovery_photometry_column: %s', exc)
+        logger.warning('lightcurve_discovery.change_lc_discovery_columns: %s', exc)
         set_props(
             'lc_discovery_plot_alert',
-            {'children': status_alert(str(exc), 'warning')},
+            {'children': status_alert(f'Could not use these columns: {exc}', 'warning')},
         )
-        set_props('lc_discovery_photometry_select', {'value': choice.get('value')})
+        outputs = column_choice_outputs(stored['choice'])
+        set_props(_COLUMN_IDS['photometry'], {'value': outputs[1]})
+        set_props(_COLUMN_IDS['time'], {'value': outputs[3]})
+        set_props(_COLUMN_IDS['label'], {'value': outputs[5]})
         return no_update, no_update, no_update, no_update, no_update
 
 

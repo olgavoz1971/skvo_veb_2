@@ -36,12 +36,18 @@ def column_choice_ids(prefix: str) -> dict[str, str]:
     return {key: f"{prefix}-{suffix}" for key, suffix in COLUMN_CHOICE_SUFFIXES.items()}
 
 
-def column_choice_controls(prefix: str, *, label_class: str = "lcp-section-label") -> html.Div:
+def column_choice_controls(
+    prefix: str,
+    *,
+    label_class: str = "lcp-section-label",
+    label_style: dict | None = None,
+) -> html.Div:
     """Builds the three column selects and the error-column line.
 
     Args:
         prefix (str): Page id prefix.
         label_class (str): CSS class of the field labels.
+        label_style (dict, optional): Inline style of the field labels.
 
     Returns:
         dash.html.Div: The controls, empty until a file is loaded.
@@ -49,7 +55,9 @@ def column_choice_controls(prefix: str, *, label_class: str = "lcp-section-label
     ids = column_choice_ids(prefix)
     children = []
     for key, title in (("photometry", "Photometry"), ("time", "Time"), ("label", "Label")):
-        children.append(html.Label(title, htmlFor=ids[key], className=label_class))
+        children.append(
+            html.Label(title, htmlFor=ids[key], className=label_class, style=label_style)
+        )
         children.append(dbc.Select(id=ids[key], options=[], value=None, size="sm"))
     children.append(html.Div(id=ids["error"], className="small text-muted mt-1"))
     return html.Div(children)

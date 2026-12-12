@@ -14,7 +14,7 @@ from skvo_veb.utils.lc_bridge import (
     paired_error_column,
     volc_to_curvedash,
 )
-from skvo_veb.utils.lc_discovery_load import photometry_select_options
+from skvo_veb.components.column_choice import photometry_options as photometry_select_options
 from volightcurve import VOLightCurve
 
 _VOTABLE = """<?xml version="1.0" encoding="UTF-8"?>

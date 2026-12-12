@@ -81,17 +81,14 @@ def readiness_report(volc: VOLightCurve, phot_col: str | None = None) -> dict:
     }
 
 
-def readiness_message(report: dict | None) -> str | None:
-    """Turns a readiness report into a very short user-facing message.
-
-    The details stay in the report; the user sees only that something is missing and
-    where suggested values can be reviewed and applied.
+def rows_skipped_message(report: dict | None) -> str | None:
+    """Says how many rows were skipped for an empty chosen time or photometry.
 
     Args:
         report (dict, optional): Result of :func:`readiness_report`.
 
     Returns:
-        str or None: The message, or ``None`` when nothing was skipped or is missing.
+        str or None: One or two sentences, or ``None`` when no row was skipped.
     """
     if not report:
         return None
@@ -112,6 +109,24 @@ def readiness_message(report: dict | None) -> str | None:
         if skipped:
             rows, verb = ("row", "was") if skipped == 1 else ("rows", "were")
             sentences.append(f"{skipped} {rows} without {what} {verb} skipped.")
+    return " ".join(sentences) or None
+
+
+def readiness_message(report: dict | None) -> str | None:
+    """Turns a readiness report into a very short user-facing message.
+
+    The details stay in the report; the user sees only that something is missing and
+    where suggested values can be reviewed and applied.
+
+    Args:
+        report (dict, optional): Result of :func:`readiness_report`.
+
+    Returns:
+        str or None: The message, or ``None`` when nothing was skipped or is missing.
+    """
+    if not report:
+        return None
+    sentences = [rows_skipped_message(report) or ""]
     missing = (
         report.get(READINESS_KEY_TIME)
         or report.get(READINESS_KEY_UNITS)
@@ -121,4 +136,4 @@ def readiness_message(report: dict | None) -> str | None:
         sentences.append(
             "Some metadata is missing. Open Calibration to review it and apply suggested values."
         )
-    return " ".join(sentences) or None
+    return " ".join(part for part in sentences if part) or None
