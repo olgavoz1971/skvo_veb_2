@@ -209,9 +209,7 @@ def test_legacy_phot_takes_flux_error():
     """Older Skvo exports wrote the error of ``phot`` as ``flux_error``; it is kept."""
     from skvo_veb.utils.lc_bridge import ingest_volightcurve_file
 
-    volc = ingest_volightcurve_file(
-        io.BytesIO(LEGACY_DAT.encode()), "legacy_lc.dat", drop_empty_rows=False
-    )
+    volc = ingest_volightcurve_file(io.BytesIO(LEGACY_DAT.encode()), "legacy_lc.dat")
     choice = choose_columns(volc)
     assert (choice.photometry, choice.error) == ("phot", "flux_error")
 

@@ -216,7 +216,6 @@ def ingest_volightcurve_file(
     filename: str,
     *,
     table_id: str | int | None = None,
-    drop_empty_rows: bool = True,
 ) -> VOLightCurve:
     """Canonical user-upload ingest: always returns a ``VOLightCurve``.
 
@@ -227,9 +226,6 @@ def ingest_volightcurve_file(
         file_source (str or file-like): Path or open binary stream.
         filename (str): Original upload filename (required for format detection).
         table_id (str or int, optional): Select one embedded VOTable table.
-        drop_empty_rows (bool): Drop rows without a time (first time column) or
-            without any photometry. ``False`` for callers that drop rows for their
-            chosen columns (``drop_rows_empty_in_choice``).
 
     Returns:
         VOLightCurve: Parsed lightcurve with timescale and photometry metadata.
@@ -251,14 +247,12 @@ def ingest_volightcurve_file(
             raise
         logger.error("read_lightcurve failed for %s: %s", filename, exc)
         raise PipeException(str(exc)) from exc
-    if drop_empty_rows:
-        drop_rows_without_time(volc)
-        drop_rows_without_photometry(volc)
     return volc
 
 
-# Attributes set on an uploaded VOLightCurve: numbers of rows dropped for having no
-# observation time, or no photometry at all (``readiness_report`` reports them).
+# Attributes set on an uploaded VOLightCurve by ``drop_rows_empty_in_choice``: numbers
+# of rows dropped for an empty chosen time or photometry (``readiness_report`` reports
+# them).
 ROWS_WITHOUT_TIME_ATTR = "skvo_rows_without_time"
 ROWS_WITHOUT_PHOTOMETRY_ATTR = "skvo_rows_without_photometry"
 ROWS_SKIPPED_COLUMNS_ATTR = "skvo_rows_skipped_columns"  # set by drop_rows_empty_in_choice
@@ -279,90 +273,6 @@ def _empty_cells(column) -> np.ndarray | None:
     except (TypeError, ValueError):
         return None
     return np.ma.getmaskarray(column) | ~np.isfinite(values)
-
-
-def drop_rows_without_photometry(volc: VOLightCurve) -> int:
-    """Drops the rows where every flux and magnitude column is empty.
-
-    Error columns do not count: a row with only an error has nothing to plot. A row
-    with at least one flux or magnitude value is kept. Such empty rows come, for
-    example, from a Gaia epoch photometry file with all bands split per band. The
-    number dropped is stored on ``volc`` (``ROWS_WITHOUT_PHOTOMETRY_ATTR``) so the
-    upload message can say so. Nothing is dropped when there is no flux or magnitude
-    column, or their values are not numbers; the later steps report that.
-
-    Args:
-        volc (VOLightCurve): Freshly read lightcurve (changed in place).
-
-    Returns:
-        int: Number of rows dropped.
-
-    Raises:
-        PipeException: When no row has a flux or magnitude value.
-    """
-    setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, 0)
-    phot_cols = list(dict.fromkeys(get_mag_colnames(volc) + get_flux_colnames(volc)))
-    if not phot_cols or len(volc.table) == 0:
-        return 0
-    masks = [_empty_cells(volc.table[name]) for name in phot_cols]
-    if any(mask is None for mask in masks):
-        return 0
-    bad = np.logical_and.reduce(masks)
-    n_bad = int(np.sum(bad))
-    if n_bad == 0:
-        return 0
-    if n_bad == len(volc.table):
-        raise PipeException(
-            f"No row has a flux or magnitude value (columns {', '.join(phot_cols)} are empty)."
-        )
-    volc.table.remove_rows(np.flatnonzero(bad))
-    setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, n_bad)
-    logger.info(
-        "Dropped %d row(s) without any flux or magnitude (columns %s).",
-        n_bad, ", ".join(phot_cols),
-    )
-    return n_bad
-
-
-def drop_rows_without_time(volc: VOLightCurve) -> int:
-    """Drops the rows whose observation time is empty or not a finite number.
-
-    Such rows come, for example, from a Gaia epoch photometry file with all bands that
-    was split per band: transits without a BP or RP measurement keep an empty time.
-    A row without a time cannot be placed on the light curve. The number dropped is
-    stored on ``volc`` (``ROWS_WITHOUT_TIME_ATTR``) so the upload message can say so.
-    Nothing is dropped when there is no time column or its values are not numbers;
-    the later steps report that.
-
-    Args:
-        volc (VOLightCurve): Freshly read lightcurve (changed in place).
-
-    Returns:
-        int: Number of rows dropped.
-
-    Raises:
-        PipeException: When no row has an observation time.
-    """
-    setattr(volc, ROWS_WITHOUT_TIME_ATTR, 0)
-    time_cols = get_time_colnames(volc)
-    if not time_cols or len(volc.table) == 0:
-        return 0
-    bad = _empty_cells(volc.table[time_cols[0]])
-    if bad is None:
-        return 0
-    n_bad = int(np.sum(bad))
-    if n_bad == 0:
-        return 0
-    if n_bad == len(volc.table):
-        raise PipeException(
-            f"No row has an observation time (column {time_cols[0]!r} is empty)."
-        )
-    volc.table.remove_rows(np.flatnonzero(bad))
-    setattr(volc, ROWS_WITHOUT_TIME_ATTR, n_bad)
-    logger.info(
-        "Dropped %d row(s) without an observation time (column %s).", n_bad, time_cols[0]
-    )
-    return n_bad
 
 
 def ingest_lightcurve_file(file_source, filename: str):
@@ -418,7 +328,7 @@ def ingest_lightcurve_with_choice(
         PipeException: On a read failure, a picked column that is not a candidate,
             or no row left.
     """
-    volc = ingest_volightcurve_file(file_source, filename, drop_empty_rows=False)
+    volc = ingest_volightcurve_file(file_source, filename)
     try:
         choice = choose_columns(volc, photometry=photometry, time=time, label=label)
     except ValueError as exc:
@@ -466,62 +376,39 @@ class LCEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
-def pack_volc_to_json(lc: VOLightCurve, primary_col=None, error_col=None):
+def pack_volc_to_json(lc: VOLightCurve, choice: "ColumnChoice | None" = None):
     """Packs a VOLightCurve instance into a compact, standardized JSON schema for Web/JS transport.
 
     Extracts core time, photometry, error, and flag series alongside associated ZeroPoint
     photometric calibrations and timescale offsets, converting them to native serialisable types.
+    The columns come from ``choose_columns``; the ``flag`` series is the chosen label
+    column (the GP page draws it as per-row labels).
 
     Args:
         lc (VOLightCurve): The input lightcurve container.
-        primary_col (str, optional): The name of the primary photometry column to pack.
-            Defaults to the first magnitude column (or flux column if none found).
-        error_col (str, optional): The name of the statistical uncertainty column to pack.
-            Defaults to None (which falls back to the corresponding mag or flux error column).
+        choice (ColumnChoice, optional): Columns to pack; ``None`` takes the defaults
+            of ``choose_columns``.
 
     Returns:
         str: A JSON-encoded string describing the schema, metadata, and observations.
 
     Raises:
-        ValueError: If no timing columns are found or if no primary magnitude/flux columns
-            can be resolved.
+        ValueError: If no time or photometry column is found.
     """
-
-    mag_cols = get_mag_colnames(lc)
-    flux_cols = get_flux_colnames(lc)
-    time_cols = get_time_colnames(lc)
-    error_cols = get_error_colnames(lc)
-
-    if not time_cols:
-        raise ValueError("No time columns found in VOLightCurve.")
-
-    if not primary_col:
-        primary_col = mag_cols[0] if mag_cols else (flux_cols[0] if flux_cols else None)
-
-    if not primary_col:
-        raise ValueError("No magnitude or flux columns found in VOLightCurve.")
-
-    # todo: this is a stub! Use a proper error column (mag or flux or calculate mag_err from flux_err (Gaia case)
-    if is_mag_column(lc.table, primary_col):
-        error_cols = lc.get_mag_error_colnames()
-    else:
-        error_cols = lc.get_flux_error_colnames()
-
-    if not error_col:
-        error_col = error_cols[0] if error_cols else None
-
-    # "The Rest" - Flag Column Identification
-    meaningful = set(time_cols + mag_cols + flux_cols + error_cols)
-    flag_col = next((c for c in lc.table.colnames if c not in meaningful), None)
+    if choice is None:
+        choice = choose_columns(lc)
+    time_col = choice.time
+    primary_col = choice.photometry
+    error_col = choice.error
+    flag_col = choice.label
 
     # Photometry calibration extraction (full photcal GROUP)
     photcal_meta = _extract_photcal_meta(lc, primary_col)
-    active_domain = "mag" if primary_col in mag_cols else "flux"
+    active_domain = "mag" if is_mag_column(lc.table, primary_col) else "flux"
     phot_unit = to_internal(lc.table[primary_col].unit)
 
     # Data Extraction
     # .value is used to strip Astropy units before JSON serialization
-    time_col = time_cols[0]
     # Fail fast on relative times without an origin; absolute times need no offset.
     _absolute_jd_from_time_column(lc, time_col)
     t = lc[time_col].value
@@ -530,7 +417,7 @@ def pack_volc_to_json(lc: VOLightCurve, primary_col=None, error_col=None):
     # Use .tolist() or raw arrays to handle potential None/nulls safely
     e = lc[error_col].value if error_col else [None] * len(v)
 
-    # Flags can be mixed types; .value (if it's a Quantity) or raw column
+    # Labels can be mixed types; .value (if it's a Quantity) or raw column
     f_data = lc.table[flag_col] if flag_col else [None] * len(v)
     f = f_data.value if hasattr(f_data, 'value') else f_data
 

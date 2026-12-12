@@ -19,7 +19,10 @@ from skvo_veb.utils.gp.flux import (
     resolve_gp_photcal,
     slice_gp_flux_arrays,
 )
-from skvo_veb.utils.gp.ingest import pack_uploaded_lightcurve
+from skvo_veb.utils.gp.ingest import (
+    pack_uploaded_lightcurve,
+    pack_uploaded_lightcurve_with_choice,
+)
 from skvo_veb.utils.gp.pipeline import gp_peak_pipeline, guess_length_scale
 
 __all__ = [
@@ -41,5 +44,6 @@ __all__ = [
     "gp_peak_pipeline",
     "guess_length_scale",
     "pack_uploaded_lightcurve",
+    "pack_uploaded_lightcurve_with_choice",
     "resolve_gp_photcal",
 ]

@@ -11,7 +11,7 @@ from __future__ import annotations
 import dash_bootstrap_components as dbc
 from dash import html
 
-from skvo_veb.utils.lc_bridge import NO_LABEL, ColumnChoice
+from skvo_veb.utils.lc_bridge import NO_LABEL, TIME_CHOSEN, ColumnChoice
 
 # Select value meaning "no label column" (an empty option value is avoided).
 NO_LABEL_OPTION = "__no_label__"
@@ -141,3 +141,49 @@ def column_choice_outputs(payload: dict | None) -> tuple:
         label_select_value(payload.get("label")),
         error_text,
     )
+
+
+def column_request(changed: str, photometry, time, label, stored: dict) -> tuple | None:
+    """Works out the columns to read after a column select changed.
+
+    A new photometry column brings its own linked time column; a new time or label
+    keeps the rest. A time column the user picked earlier is kept.
+
+    Args:
+        changed (str): ``photometry``, ``time`` or ``label``: the select that changed.
+        photometry (str, optional): Photometry select value.
+        time (str, optional): Time select value.
+        label (str, optional): Label select value.
+        stored (dict): Current ``column_choice_payload``.
+
+    Returns:
+        tuple or None: ``(photometry, time, label)`` for ``choose_columns``, or
+        ``None`` when the selects show the current choice (nothing to do, for
+        example right after the selects were restored on a page reload).
+    """
+    if (photometry, time, label) == (
+        stored["photometry"], stored["time"], label_select_value(stored.get("label"))
+    ):
+        return None
+    kept_time = stored["time"] if stored.get("time_reason") == TIME_CHOSEN else None
+    if changed == "photometry":
+        return photometry, kept_time, label_request(label)
+    if changed == "time":
+        return stored["photometry"], time, label_request(label)
+    return stored["photometry"], kept_time, label_request(label)
+
+
+def changed_control(prefix: str, triggered_id) -> str | None:
+    """Names the column control a callback was triggered by.
+
+    Args:
+        prefix (str): Page id prefix.
+        triggered_id: ``dash.ctx.triggered_id``.
+
+    Returns:
+        str or None: ``photometry``, ``time`` or ``label``; ``None`` for another trigger.
+    """
+    for key, component_id in column_choice_ids(prefix).items():
+        if key != "error" and component_id == triggered_id:
+            return key
+    return None

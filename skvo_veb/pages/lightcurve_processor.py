@@ -34,12 +34,12 @@ from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
 from skvo_veb.utils.lc_readiness import readiness_message
 from skvo_veb.components.photcal_editor import photcal_editor_body, photcal_field_ids
 from skvo_veb.components.column_choice import (
+    changed_control,
     column_choice_controls,
     column_choice_ids,
     column_choice_outputs,
     column_choice_payload,
-    label_request,
-    label_select_value,
+    column_request,
 )
 from skvo_veb.components.upload_status import (
     register_upload_busy_clientside,
@@ -62,7 +62,6 @@ from skvo_veb.utils.lc_export import (
 )
 from skvo_veb.utils.lc_bridge import (
     export_curvedash,
-    TIME_CHOSEN,
     column_choice_message,
     format_user_upload_error,
     ingest_lightcurve_with_choice,
@@ -1909,35 +1908,6 @@ def _readiness_alert(lcd, choice=None):
     return status_alert(text, "info") if text else None
 
 
-def _column_request(trigger, photometry, time, label, stored: dict) -> tuple | None:
-    """Works out the columns to read after a column select changed.
-
-    A new photometry column brings its own linked time column; a new time or label
-    keeps the rest. A time column the user picked earlier is kept.
-
-    Args:
-        trigger: Id of the select that changed.
-        photometry (str, optional): Photometry select value.
-        time (str, optional): Time select value.
-        label (str, optional): Label select value.
-        stored (dict): Current ``column_choice_payload``.
-
-    Returns:
-        tuple or None: ``(photometry, time, label)`` for ``choose_columns``, or
-        ``None`` when the selects show the current choice (nothing to do).
-    """
-    if (photometry, time, label) == (
-        stored["photometry"], stored["time"], label_select_value(stored.get("label"))
-    ):
-        return None
-    kept_time = stored["time"] if stored.get("time_reason") == TIME_CHOSEN else None
-    if trigger == _COLUMN_IDS["photometry"]:
-        return photometry, kept_time, label_request(label)
-    if trigger == _COLUMN_IDS["time"]:
-        return stored["photometry"], time, label_request(label)
-    return stored["photometry"], kept_time, label_request(label)
-
-
 @callback(
     Output("store-lc-processor-user-tab-id", "data"),
     Output("store-lc-processor-lc-revision", "data"),
@@ -2015,8 +1985,12 @@ def upload_lightcurve(
         stored = read_page_blob(PAGE_NAMESPACE, user_tab_id, UPLOAD_CHOICE_BLOB)
         if not stored:
             raise PreventUpdate
-        request = _column_request(
-            trigger, photometry_col, time_col, label_col, stored["choice"]
+        request = column_request(
+            changed_control("lc-processor", trigger),
+            photometry_col,
+            time_col,
+            label_col,
+            stored["choice"],
         )
         if request is None:
             raise PreventUpdate

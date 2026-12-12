@@ -434,10 +434,19 @@ import uuid
 import numpy as np
 
 from skvo_veb.utils.lc_bridge import (
+    column_choice_message,
     curvedash_from_transport_json,
     export_curvedash,
     format_user_upload_error,
     get_intervals_from_phase,
+)
+from skvo_veb.components.column_choice import (
+    changed_control,
+    column_choice_controls,
+    column_choice_ids,
+    column_choice_outputs,
+    column_choice_payload,
+    column_request,
 )
 from skvo_veb.utils.my_tools import PipeException
 from skvo_veb.utils.gp.prep_phase_plot import (
@@ -475,7 +484,7 @@ from skvo_veb.utils.gp import (
     AMPLITUDE_MIN,
     AMPLITUDE_MAX,
     DEFAULT_FLOAT_PARAMS,
-    pack_uploaded_lightcurve,
+    pack_uploaded_lightcurve_with_choice,
     decode_gp_flux_arrays,
     slice_gp_flux_arrays,
     figure_from_gp_observations,
@@ -695,7 +704,11 @@ from skvo_veb.utils.lc_interaction import (
 from skvo_veb.utils.lc_session_cache import (
     generate_user_tab_id,
     has_cached_lc,
+    read_page_blob,
+    read_page_bytes,
     read_serialized_lc,
+    write_page_blob,
+    write_page_bytes,
     write_serialized_lc,
 )
 from skvo_veb.utils.page_session import SESSION_STORE
@@ -709,6 +722,12 @@ LC_INTERVALS_HELP_MARKDOWN = LC_INTERVALS_HELP_MARKDOWN.replace(
 logger = logging.getLogger(__name__)
 
 GP_PAGE_NAMESPACE = "gp_for_oc"
+# Session-cache blobs of the uploaded light curve: its raw bytes, and its name with
+# the current column choice. A column switch reads the file again from here.
+GP_UPLOAD_RAW_BLOB = "upload_raw"
+GP_UPLOAD_CHOICE_BLOB = "upload_choice"
+_GP_COLUMN_PREFIX = "gp"
+_GP_COLUMN_IDS = column_choice_ids(_GP_COLUMN_PREFIX)
 
 _LIVE_SLOT_PROGRESS_OUTPUTS = [
     Output({"type": "gp-live-slot", "index": i}, "children") for i in range(PAGE_SIZE)
@@ -1554,6 +1573,54 @@ _GP_PHOTCAL_FIELDS = (
 )
 
 
+def _gp_columns_section() -> html.Div:
+    """Builds the Columns collapse: photometry, time and label column of the upload.
+
+    Same structure as the Calibration collapse; the controls are the shared
+    ``column_choice_controls``.
+
+    Returns:
+        dash.html.Div: Heading row plus ``dbc.Collapse`` body.
+    """
+    help_btn, help_pop = _gp_click_help(
+        "columns",
+        "Columns",
+        "Which columns of the uploaded file make the light curve. The defaults "
+        "are the first magnitude column (else flux), the time column the file "
+        "links to it, and the first label column. The error column is the one "
+        "the file pairs with the photometry. Changing a column reads the file "
+        "again, like a fresh upload: intervals, trends and fits are reset.",
+    )
+    return html.Div(
+        [
+            html.Div(
+                [
+                    dbc.Button(
+                        html.I(id="gp-columns-icon", className="bi bi-chevron-right"),
+                        id="gp-columns-toggle",
+                        color="link",
+                        size="sm",
+                        className="lcp-drawer-collapse-btn",
+                    ),
+                    html.Label("Columns", className="lcp-drawer-collapse-title mb-0"),
+                    html.Div(help_btn, className="lcp-field-help"),
+                ],
+                className="lcp-sidebar-heading-row",
+            ),
+            help_pop,
+            dbc.Collapse(
+                html.Div(
+                    column_choice_controls(_GP_COLUMN_PREFIX),
+                    className="lcp-drawer-collapse-body",
+                ),
+                id="gp-columns-collapse",
+                is_open=False,
+            ),
+        ],
+        className="lcp-sidebar-block lcp-drawer-collapse-section",
+    )
+
+
 def _gp_photcal_section() -> html.Div:
     """Builds the Calibration collapse, a copy of the Processor drawer section.
 
@@ -1786,6 +1853,7 @@ sidebar_lc = html.Div(
         ),
         _prep_registry_help_pop,
         _prep_errorbars_help_pop,
+        _gp_columns_section(),
         _gp_photcal_section(),
         html.Hr(),
         # 3. --- EXPORT ---
@@ -4470,6 +4538,22 @@ def commit_prep_linear_detrend(
     )
 
 
+# ------ Columns ----
+
+clientside_callback(
+    """function(n, isOpen) {
+        if (!n) { return [window.dash_clientside.no_update, window.dash_clientside.no_update]; }
+        const opened = !isOpen;
+        return [opened, opened ? "bi bi-chevron-down" : "bi bi-chevron-right"];
+    }""",
+    Output("gp-columns-collapse", "is_open"),
+    Output("gp-columns-icon", "className"),
+    Input("gp-columns-toggle", "n_clicks"),
+    State("gp-columns-collapse", "is_open"),
+    prevent_initial_call=True,
+)
+
+
 # ------ Calibration ----
 
 clientside_callback(
@@ -4609,40 +4693,101 @@ def apply_gp_photcal(n_clicks, *states):
     Output("gp-trend-feedback", "children", allow_duplicate=True),
     Output("gp-prep-working-window-feedback", "children", allow_duplicate=True),
     Output("main-workflow-accordion", "active_item", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["photometry"], "options"),
+    Output(_GP_COLUMN_IDS["photometry"], "value"),
+    Output(_GP_COLUMN_IDS["time"], "options"),
+    Output(_GP_COLUMN_IDS["time"], "value"),
+    Output(_GP_COLUMN_IDS["label"], "options"),
+    Output(_GP_COLUMN_IDS["label"], "value"),
+    Output(_GP_COLUMN_IDS["error"], "children"),
     Input("upload-lc", "contents"),
+    Input(_GP_COLUMN_IDS["photometry"], "value"),
+    Input(_GP_COLUMN_IDS["time"], "value"),
+    Input(_GP_COLUMN_IDS["label"], "value"),
     State("upload-lc", "filename"),
     State("main-workflow-accordion", "active_item"),
     State("store-gp-user-tab-id", "data"),
     prevent_initial_call=True,
     # endregion
 )
-def upload_lc(contents, filename, accordion_active, user_tab_id):
+def upload_lc(
+    contents, photometry_col, time_col, label_col, filename, accordion_active, user_tab_id
+):
     """Ingests a light-curve file and opens Lightcurve and intervals on success.
+
+    An upload keeps the raw file in the session cache and uses the default columns.
+    A change in a column select reads that stored file again on the new columns;
+    the page is reset as for a fresh upload.
 
     Args:
         contents: ``dcc.Upload`` file payload.
+        photometry_col: Photometry column select value.
+        time_col: Time column select value.
+        label_col: Label column select value.
         filename: Original upload filename.
         accordion_active: Current workflow accordion ``active_item``.
         user_tab_id: Existing session cache key, if any.
 
     Returns:
         tuple: Tab id, revision, LC filename, view mode, upload chip, folding
-        fields, working-window reset, and accordion open set. Failures leave
-        the accordion unchanged. The short "metadata is missing" notice goes to
-        the visible ``gp-lc-photcal-alert`` slot (not the ``?`` failure collapse);
-        the calibration itself is reviewed in the Calibration collapse.
+        fields, working-window reset, accordion open set, and the column
+        controls. Failures leave the accordion unchanged. The short "metadata is
+        missing" notice goes to the visible ``gp-lc-photcal-alert`` slot (not the
+        ``?`` failure collapse); the calibration itself is reviewed in the
+        Calibration collapse.
     """
-    logger.info("Uploading lightcurve: %s", filename)
-    if contents is None:
-        return (dash.no_update,) * 14
+    trigger = dash.ctx.triggered_id
+    stored = None
+    if trigger == "upload-lc":
+        logger.info("Uploading lightcurve: %s", filename)
+        if contents is None:
+            raise PreventUpdate
+        request = (None, None, None)
+    else:
+        stored = read_page_blob(GP_PAGE_NAMESPACE, user_tab_id, GP_UPLOAD_CHOICE_BLOB)
+        if not stored:
+            raise PreventUpdate
+        request = column_request(
+            changed_control(_GP_COLUMN_PREFIX, trigger),
+            photometry_col,
+            time_col,
+            label_col,
+            stored["choice"],
+        )
+        if request is None:
+            raise PreventUpdate
+        filename = stored.get("filename")
+        logger.info("Reading %s again on columns %s", filename, request)
     try:
-        content_type, content_string = contents.split(",")
-        decoded = base64.b64decode(content_string)
+        if stored is None:
+            content_type, content_string = contents.split(",")
+            decoded = base64.b64decode(content_string)
+        else:
+            decoded = read_page_bytes(GP_PAGE_NAMESPACE, user_tab_id, GP_UPLOAD_RAW_BLOB)
+            if decoded is None:
+                raise PipeException(
+                    "The uploaded file is no longer kept for this tab; upload it again."
+                )
 
-        lc_json_string = pack_uploaded_lightcurve(decoded, filename)
+        lc_json_string, choice = pack_uploaded_lightcurve_with_choice(
+            decoded,
+            filename,
+            photometry=request[0],
+            time=request[1],
+            label=request[2],
+        )
         packet = json.loads(lc_json_string)
         lc_json_string = json.dumps(packet)
         tab_id = _write_gp_transport_json(user_tab_id, lc_json_string)
+        if stored is None:
+            write_page_bytes(GP_PAGE_NAMESPACE, tab_id, GP_UPLOAD_RAW_BLOB, decoded)
+        choice_payload = column_choice_payload(choice)
+        write_page_blob(
+            GP_PAGE_NAMESPACE,
+            tab_id,
+            GP_UPLOAD_CHOICE_BLOB,
+            {"filename": filename or "uploaded", "choice": choice_payload},
+        )
         revision = _bump_gp_lc_revision()
         period, epoch_abs, active_domain = folding_metadata_from_transport(
             lc_json_string
@@ -4652,7 +4797,14 @@ def upload_lc(contents, filename, accordion_active, user_tab_id):
         )
         source_name = filename or "uploaded"
         view_mode = active_domain if active_domain in ("mag", "flux") else "mag"
-        readiness_text = readiness_message(packet["meta"].get(METADATA_KEY_READINESS))
+        readiness_text = " ".join(
+            part
+            for part in (
+                column_choice_message(choice),
+                readiness_message(packet["meta"].get(METADATA_KEY_READINESS)),
+            )
+            if part
+        )
         photcal_alert = status_alert(readiness_text, "info") if readiness_text else None
 
         return (
@@ -4670,12 +4822,24 @@ def upload_lc(contents, filename, accordion_active, user_tab_id):
             None,
             None,
             _active_items_opening_lc(accordion_active),
+            *column_choice_outputs(choice_payload),
         )
 
     except Exception as e:
         logger.error("Failed to process file: %s", filename)
         logger.error(traceback.format_exc())
 
+        if stored is not None:
+            # A column switch failed: keep the current curve, put the selects back.
+            return (
+                *(dash.no_update,) * 6,
+                status_alert(
+                    f"Could not use these columns: {format_user_upload_error(e)}",
+                    "warning",
+                ),
+                *(dash.no_update,) * 7,
+                *column_choice_outputs(stored["choice"]),
+            )
         return (
             dash.no_update,
             dash.no_update,
@@ -4694,7 +4858,39 @@ def upload_lc(contents, filename, accordion_active, user_tab_id):
             dash.no_update,
             dash.no_update,
             dash.no_update,
+            *(dash.no_update,) * 7,
         )
+
+
+@callback(
+    Output(_GP_COLUMN_IDS["photometry"], "options", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["photometry"], "value", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["time"], "options", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["time"], "value", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["label"], "options", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["label"], "value", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["error"], "children", allow_duplicate=True),
+    Input("store-gp-user-tab-id", "data"),
+    prevent_initial_call="initial_duplicate",
+)
+def restore_gp_column_choice(user_tab_id):
+    """Refills the column selects from the session cache after a page reload.
+
+    The upload callback sees the selects showing the stored choice and does nothing.
+
+    Args:
+        user_tab_id (str, optional): Browser tab id from session storage.
+
+    Returns:
+        tuple: Column select options and values, and the error-column text.
+
+    Raises:
+        PreventUpdate: When no upload is stored for this tab.
+    """
+    stored = read_page_blob(GP_PAGE_NAMESPACE, user_tab_id, GP_UPLOAD_CHOICE_BLOB)
+    if not stored or not has_cached_lc(GP_PAGE_NAMESPACE, user_tab_id):
+        raise PreventUpdate
+    return column_choice_outputs(stored.get("choice"))
 
 
 @callback(

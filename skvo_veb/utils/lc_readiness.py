@@ -23,8 +23,7 @@ READINESS_KEY_ROWS_WITHOUT_TIME = "rows_without_time"
 READINESS_KEY_ROWS_WITHOUT_PHOTOMETRY = "rows_without_photometry"
 READINESS_KEY_ROWS_SKIPPED_COLUMNS = "rows_skipped_columns"
 
-# Set by ``lc_bridge.drop_rows_without_time`` and ``drop_rows_without_photometry``
-# on an uploaded VOLightCurve.
+# Set by ``lc_bridge.drop_rows_empty_in_choice`` on an uploaded VOLightCurve.
 _ROWS_WITHOUT_TIME_ATTR = "skvo_rows_without_time"
 _ROWS_WITHOUT_PHOTOMETRY_ATTR = "skvo_rows_without_photometry"
 # Set by ``lc_bridge.drop_rows_empty_in_choice``: ``{"time": ..., "photometry": ...}``,
@@ -46,7 +45,7 @@ def readiness_report(volc: VOLightCurve, phot_col: str | None = None) -> dict:
             (list of sentences for ``phot_col``, empty without it), ``suggestions``
             (``time_system`` and ``calibration`` values with a ``reasons`` map),
             ``rows_without_time`` and ``rows_without_photometry`` (rows dropped at
-            upload for having no observation time, or no flux or magnitude at all),
+            upload for an empty chosen time or photometry column),
             and ``rows_skipped_columns`` (``{"time": ..., "photometry": ...}`` when
             the counts refer to chosen columns, else empty).
             Empty parts are empty containers or 0, so the report is always complete.

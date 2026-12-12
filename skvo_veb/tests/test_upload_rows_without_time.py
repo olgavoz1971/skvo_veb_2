@@ -1,4 +1,4 @@
-"""Uploads skip rows whose observation time is empty, and say so.
+"""Uploads skip rows whose chosen time or photometry is empty, and say so.
 
 Gaia DR4 epoch photometry with all bands, split per band, leaves empty times in the
 BP and RP files for transits without a measurement in that band (for example
@@ -14,7 +14,11 @@ import numpy as np
 import pytest
 
 from skvo_veb.utils.gp.ingest import pack_uploaded_lightcurve
-from skvo_veb.utils.lc_bridge import drop_rows_without_time, ingest_lightcurve_file
+from skvo_veb.utils.lc_bridge import (
+    choose_columns,
+    drop_rows_empty_in_choice,
+    ingest_lightcurve_file,
+)
 from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
 from skvo_veb.utils.lc_readiness import readiness_message
 from skvo_veb.utils.my_tools import PipeException
@@ -67,8 +71,8 @@ def test_complete_file_reports_nothing_skipped():
 
 def test_no_time_at_all_is_an_error():
     volc = read_lightcurve(io.BytesIO(_votable(["", ""])), format="votable")
-    with pytest.raises(PipeException, match="No row has an observation time"):
-        drop_rows_without_time(volc)
+    with pytest.raises(PipeException, match="No row has both a time"):
+        drop_rows_empty_in_choice(volc, choose_columns(volc))
 
 
 def _votable_flux_and_mag(rows: list[tuple[str, str, str, str]]) -> bytes:
@@ -112,18 +116,10 @@ def test_rows_empty_in_the_chosen_photometry_are_skipped_and_said():
     )
 
 
-def test_gp_upload_skips_rows_without_photometry():
+def test_gp_upload_skips_rows_empty_in_the_chosen_photometry():
+    """The GP page uses the same rule as the processor: bp_mag is chosen."""
     packet = json.loads(pack_uploaded_lightcurve(_votable_flux_and_mag(ROWS), "split_bp.vot"))
-    assert [row[0] for row in packet["data"]] == [1700.0, 1701.5, 1702.0]
-    assert packet["meta"][METADATA_KEY_READINESS]["rows_without_photometry"] == 2
-
-
-def test_no_photometry_at_all_is_an_error():
-    from skvo_veb.utils.lc_bridge import drop_rows_without_photometry
-
-    volc = read_lightcurve(
-        io.BytesIO(_votable_flux_and_mag([("1700.0", "", "1.0", ""), ("1701.0", "", "", "")])),
-        format="votable",
-    )
-    with pytest.raises(PipeException, match="No row has a flux or magnitude value"):
-        drop_rows_without_photometry(volc)
+    assert packet["schema"]["value"] == "bp_mag"
+    assert [row[0] for row in packet["data"]] == [1700.0, 1701.5]
+    report = packet["meta"][METADATA_KEY_READINESS]
+    assert (report["rows_without_time"], report["rows_without_photometry"]) == (1, 3)
