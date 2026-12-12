@@ -194,3 +194,45 @@ def test_no_row_left_is_an_error():
     choice = type(choice)(**{**choice.__dict__, "photometry": "bp_mag"})
     with pytest.raises(PipeException, match="No row has both"):
         drop_rows_empty_in_choice(volc, choice)
+
+
+LEGACY_DAT = """# JD0=2400000
+# mag0=10
+# jd phot flux_error label
+59857.2886 -0.0615 0.002 0
+59857.2893 -0.0646 0.003 0
+59857.2900 -0.0601 0.002 1
+"""
+
+
+def test_legacy_phot_takes_flux_error():
+    """Older Skvo exports wrote the error of ``phot`` as ``flux_error``; it is kept."""
+    from skvo_veb.utils.lc_bridge import ingest_volightcurve_file
+
+    volc = ingest_volightcurve_file(
+        io.BytesIO(LEGACY_DAT.encode()), "legacy_lc.dat", drop_empty_rows=False
+    )
+    choice = choose_columns(volc)
+    assert (choice.photometry, choice.error) == ("phot", "flux_error")
+
+
+def test_legacy_pairing_needs_flux_error_to_be_the_only_error():
+    """With another error column in the file, ``phot`` gets no borrowed error."""
+    rows = "".join(
+        f"<TR><TD>{59857.0 + i}</TD><TD>{-0.06 + 0.001 * i}</TD><TD>0.002</TD><TD>0.01</TD></TR>"
+        for i in range(3)
+    )
+    payload = f"""<?xml version="1.0" encoding="UTF-8"?>
+<VOTABLE version="1.4" xmlns="http://www.ivoa.net/xml/VOTable/v1.3">
+<RESOURCE type="results">
+<TIMESYS ID="ts" timeorigin="2400000" timescale="UTC" refposition="TOPOCENTER"/>
+<TABLE name="t">
+<FIELD name="jd" datatype="double" unit="d" ucd="time.epoch" ref="ts"/>
+<FIELD name="phot" datatype="double" unit="mag" ucd="phot.mag"/>
+<FIELD name="flux_error" datatype="double" ucd="stat.error;phot.flux"/>
+<FIELD name="other_err" datatype="double" unit="mag" ucd="stat.error;phot.mag"/>
+<DATA><TABLEDATA>{rows}</TABLEDATA></DATA>
+</TABLE></RESOURCE></VOTABLE>""".encode()
+    choice = choose_columns(_read(payload))
+    assert choice.photometry == "phot"
+    assert choice.error != "flux_error"

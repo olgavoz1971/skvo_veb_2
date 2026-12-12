@@ -47,7 +47,7 @@ def test_processor_upload_skips_rows_without_time_and_says_so():
     assert len(lcd.lightcurve) == 3
     assert np.allclose(lcd.lightcurve["jd"], [2456897.5, 2456899.0, 2456899.5])
     text = readiness_message(lcd.metadata[METADATA_KEY_READINESS])
-    assert text.startswith("3 rows without an observation time were skipped.")
+    assert text.startswith("3 rows without a value in bp_obs_time were skipped.")
 
 
 def test_gp_upload_skips_rows_without_time_and_says_so():
@@ -99,15 +99,16 @@ ROWS = [
 ]
 
 
-def test_rows_without_any_flux_or_magnitude_are_skipped_and_said():
+def test_rows_empty_in_the_chosen_photometry_are_skipped_and_said():
+    """The upload page drops rows empty in its chosen column (bp_mag), not in all."""
     lcd = ingest_lightcurve_file(io.BytesIO(_votable_flux_and_mag(ROWS)), "split_bp.vot")
-    assert np.allclose(lcd.lightcurve["jd"], [2456897.5, 2456899.0, 2456899.5])
+    assert np.allclose(lcd.lightcurve["jd"], [2456897.5, 2456899.0])
     report = lcd.metadata[METADATA_KEY_READINESS]
-    assert (report["rows_without_time"], report["rows_without_photometry"]) == (1, 2)
+    assert (report["rows_without_time"], report["rows_without_photometry"]) == (1, 3)
     text = readiness_message(report)
     assert text.startswith(
-        "1 row without an observation time was skipped. "
-        "2 rows without any flux or magnitude were skipped."
+        "1 row without a value in bp_obs_time was skipped. "
+        "3 rows without a value in bp_mag were skipped."
     )
 
 

@@ -220,6 +220,59 @@ def clear_page_blob(
     get_lc_user_cache().delete(user_key)
 
 
+def write_page_bytes(
+    page_namespace: str,
+    user_tab_id: str,
+    blob_name: str,
+    payload: bytes,
+) -> None:
+    """Writes raw bytes (for example an uploaded file) to the session cache.
+
+    The bytes go into the same disk cache as the lightcurve, with the same
+    sliding expiry, so the background workers and the web process both see them.
+
+    Args:
+        page_namespace (str): Page namespace prefix.
+        user_tab_id (str): Browser session tab id.
+        blob_name (str): Blob suffix.
+        payload (bytes): Raw bytes.
+    """
+    user_key = compose_page_blob_key(page_namespace, user_tab_id, blob_name)
+    get_lc_user_cache().set(user_key, bytes(payload), expire=_CACHE_EXPIRE_SECONDS)
+    logger.info(
+        "lc_session_cache.write_page_bytes: namespace=%s tab=%s blob=%s bytes=%d",
+        page_namespace,
+        user_tab_id,
+        blob_name,
+        len(payload),
+    )
+
+
+def read_page_bytes(
+    page_namespace: str,
+    user_tab_id: str | None,
+    blob_name: str,
+) -> bytes | None:
+    """Reads raw bytes written by ``write_page_bytes``, or ``None`` when missing.
+
+    Args:
+        page_namespace (str): Page namespace prefix.
+        user_tab_id (str | None): Browser session tab id.
+        blob_name (str): Blob suffix.
+
+    Returns:
+        bytes | None: The stored bytes, or ``None``.
+    """
+    if not user_tab_id:
+        return None
+    user_key = compose_page_blob_key(page_namespace, user_tab_id, blob_name)
+    raw = get_lc_user_cache().get(user_key, default=None)
+    if raw is None:
+        return None
+    _touch_cache_key(user_key)
+    return bytes(raw)
+
+
 def generate_user_tab_id() -> str:
     """Creates a new unique browser tab id for session-scoped cache keys.
 

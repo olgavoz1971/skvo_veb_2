@@ -1,0 +1,143 @@
+"""Shared column choice controls: photometry, time and label column of a lightcurve.
+
+Every lightcurve page offers the same three selects, filled from
+``lc_bridge.choose_columns``, plus a line naming the error column paired with the
+chosen photometry. Ids are prefixed so several pages can host the controls.
+Callbacks stay page-owned.
+"""
+
+from __future__ import annotations
+
+import dash_bootstrap_components as dbc
+from dash import html
+
+from skvo_veb.utils.lc_bridge import NO_LABEL, ColumnChoice
+
+# Select value meaning "no label column" (an empty option value is avoided).
+NO_LABEL_OPTION = "__no_label__"
+
+COLUMN_CHOICE_SUFFIXES: dict[str, str] = {
+    "photometry": "photometry-column",
+    "time": "time-column",
+    "label": "label-column",
+    "error": "error-column",
+}
+
+
+def column_choice_ids(prefix: str) -> dict[str, str]:
+    """Returns the component ids of the column choice controls of one page.
+
+    Args:
+        prefix (str): Page id prefix, for example ``lc-processor``.
+
+    Returns:
+        dict: Keys ``photometry``, ``time``, ``label`` (selects) and ``error`` (text).
+    """
+    return {key: f"{prefix}-{suffix}" for key, suffix in COLUMN_CHOICE_SUFFIXES.items()}
+
+
+def column_choice_controls(prefix: str, *, label_class: str = "lcp-section-label") -> html.Div:
+    """Builds the three column selects and the error-column line.
+
+    Args:
+        prefix (str): Page id prefix.
+        label_class (str): CSS class of the field labels.
+
+    Returns:
+        dash.html.Div: The controls, empty until a file is loaded.
+    """
+    ids = column_choice_ids(prefix)
+    children = []
+    for key, title in (("photometry", "Photometry"), ("time", "Time"), ("label", "Label")):
+        children.append(html.Label(title, htmlFor=ids[key], className=label_class))
+        children.append(dbc.Select(id=ids[key], options=[], value=None, size="sm"))
+    children.append(html.Div(id=ids["error"], className="small text-muted mt-1"))
+    return html.Div(children)
+
+
+def photometry_options(candidates: list[dict] | None) -> list[dict]:
+    """Builds select options for photometry candidates (``list_photometry_candidates``).
+
+    Args:
+        candidates (list of dict, optional): Candidate dicts.
+
+    Returns:
+        list of dict: Options labelled with the column name, unit and filter.
+    """
+    options = []
+    for cand in candidates or []:
+        details = [part for part in (cand.get("unit"), cand.get("filter")) if part]
+        text = cand["column"]
+        if details:
+            text = f"{text} ({', '.join(details)})"
+        options.append({"label": text, "value": cand["column"]})
+    return options
+
+
+def column_choice_payload(choice: ColumnChoice) -> dict:
+    """Turns a column choice into JSON-safe data for a store or the session cache.
+
+    Args:
+        choice (ColumnChoice): Result of ``choose_columns``.
+
+    Returns:
+        dict: Chosen columns, the time reason and the candidate lists.
+    """
+    return {
+        "photometry": choice.photometry,
+        "error": choice.error,
+        "time": choice.time,
+        "time_reason": choice.time_reason,
+        "label": choice.label,
+        "photometry_candidates": list(choice.photometry_candidates),
+        "time_candidates": list(choice.time_candidates),
+        "label_candidates": list(choice.label_candidates),
+    }
+
+
+def label_select_value(label: str | None) -> str:
+    """Maps a label column (``None`` for none) to the label select value."""
+    return label if label else NO_LABEL_OPTION
+
+
+def label_request(select_value: str | None) -> str | None:
+    """Maps the label select value to the ``choose_columns`` argument.
+
+    Args:
+        select_value (str, optional): Current label select value.
+
+    Returns:
+        str or None: ``NO_LABEL`` for "none", the column, or ``None`` (default).
+    """
+    if select_value == NO_LABEL_OPTION:
+        return NO_LABEL
+    return select_value or None
+
+
+def column_choice_outputs(payload: dict | None) -> tuple:
+    """Fills the controls from a stored column choice.
+
+    Args:
+        payload (dict, optional): ``column_choice_payload`` data; ``None`` empties
+            the controls.
+
+    Returns:
+        tuple: Photometry options and value, time options and value, label options
+        and value, error-column text.
+    """
+    if not payload:
+        return [], None, [], None, [], None, ""
+    time_options = [{"label": name, "value": name} for name in payload["time_candidates"]]
+    label_options = [{"label": name, "value": name} for name in payload["label_candidates"]]
+    label_options.append({"label": "none", "value": NO_LABEL_OPTION})
+    error = payload.get("error")
+    error_text = f"Error column: {error}" if error else "Error column: none paired with this photometry"
+    return (
+        photometry_options(payload["photometry_candidates"]),
+        payload["photometry"],
+        time_options,
+        payload["time"],
+        label_options,
+        label_select_value(payload.get("label")),
+        error_text,
+    )

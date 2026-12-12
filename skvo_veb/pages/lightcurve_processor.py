@@ -33,6 +33,14 @@ from skvo_veb.components.message import status_alert
 from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
 from skvo_veb.utils.lc_readiness import readiness_message
 from skvo_veb.components.photcal_editor import photcal_editor_body, photcal_field_ids
+from skvo_veb.components.column_choice import (
+    column_choice_controls,
+    column_choice_ids,
+    column_choice_outputs,
+    column_choice_payload,
+    label_request,
+    label_select_value,
+)
 from skvo_veb.components.upload_status import (
     register_upload_busy_clientside,
     upload_detail_collapse,
@@ -54,8 +62,10 @@ from skvo_veb.utils.lc_export import (
 )
 from skvo_veb.utils.lc_bridge import (
     export_curvedash,
+    TIME_CHOSEN,
+    column_choice_message,
     format_user_upload_error,
-    ingest_lightcurve_file,
+    ingest_lightcurve_with_choice,
 )
 from skvo_veb.utils.photcal_coherence import (
     fill_missing_photcal_form_values,
@@ -182,14 +192,22 @@ from skvo_veb.utils.lc_session_cache import (
     generate_user_tab_id,
     has_cached_lc,
     read_page_blob,
+    read_page_bytes,
     read_serialized_lc,
     write_page_blob,
+    write_page_bytes,
     write_serialized_lc,
 )
 from skvo_veb.utils.my_tools import PipeException
 from skvo_veb.utils.page_session import SESSION_STORE
 
 logger = logging.getLogger(__name__)
+
+# Session-cache blobs of the uploaded file: its raw bytes, and its name with the
+# current column choice. A column switch reads the file again from here.
+UPLOAD_RAW_BLOB = "upload_raw"
+UPLOAD_CHOICE_BLOB = "upload_choice"
+_COLUMN_IDS = column_choice_ids("lc-processor")
 
 register_page(
     __name__,
@@ -668,6 +686,19 @@ def _lightcurve_drawer() -> list:
                 ),
             ],
             className="lcp-sidebar-block",
+        ),
+        _collapsible_drawer_section(
+            "columns",
+            "Columns",
+            "columns",
+            "Columns",
+            "Which columns of the uploaded file make the light curve. The "
+            "defaults are the first magnitude column (else flux), the time "
+            "column the file links to it, and the first label column. The "
+            "error column is the one the file pairs with the photometry. "
+            "Changing a column reads the file again, like a fresh upload: "
+            "edits, crops and fits are reset.",
+            [column_choice_controls("lc-processor")],
         ),
         _collapsible_drawer_section(
             "plot",
@@ -1859,17 +1890,52 @@ def toggle_about(open_clicks, close_clicks, is_open):
 register_upload_busy_clientside("lc-processor-upload-lc")
 
 
-def _readiness_alert(lcd):
+def _readiness_alert(lcd, choice=None):
     """Builds the post-upload alert listing what the file left undeclared.
 
     Args:
         lcd (CurveDash): Freshly ingested lightcurve.
+        choice (ColumnChoice, optional): Columns used; adds a sentence when the
+            time column had to be taken as the first of several.
 
     Returns:
         dash component or None: Info alert, or ``None`` when nothing is missing.
     """
-    text = readiness_message((lcd.metadata or {}).get(METADATA_KEY_READINESS))
+    parts = [
+        column_choice_message(choice) if choice is not None else None,
+        readiness_message((lcd.metadata or {}).get(METADATA_KEY_READINESS)),
+    ]
+    text = " ".join(part for part in parts if part)
     return status_alert(text, "info") if text else None
+
+
+def _column_request(trigger, photometry, time, label, stored: dict) -> tuple | None:
+    """Works out the columns to read after a column select changed.
+
+    A new photometry column brings its own linked time column; a new time or label
+    keeps the rest. A time column the user picked earlier is kept.
+
+    Args:
+        trigger: Id of the select that changed.
+        photometry (str, optional): Photometry select value.
+        time (str, optional): Time select value.
+        label (str, optional): Label select value.
+        stored (dict): Current ``column_choice_payload``.
+
+    Returns:
+        tuple or None: ``(photometry, time, label)`` for ``choose_columns``, or
+        ``None`` when the selects show the current choice (nothing to do).
+    """
+    if (photometry, time, label) == (
+        stored["photometry"], stored["time"], label_select_value(stored.get("label"))
+    ):
+        return None
+    kept_time = stored["time"] if stored.get("time_reason") == TIME_CHOSEN else None
+    if trigger == _COLUMN_IDS["photometry"]:
+        return photometry, kept_time, label_request(label)
+    if trigger == _COLUMN_IDS["time"]:
+        return stored["photometry"], time, label_request(label)
+    return stored["photometry"], kept_time, label_request(label)
 
 
 @callback(
@@ -1902,33 +1968,88 @@ def _readiness_alert(lcd):
     Output("lc-processor-points-control", "value"),
     Output("store-lc-processor-selected-perm", "data"),
     Output("store-lc-processor-zoom", "data"),
+    Output(_COLUMN_IDS["photometry"], "options"),
+    Output(_COLUMN_IDS["photometry"], "value"),
+    Output(_COLUMN_IDS["time"], "options"),
+    Output(_COLUMN_IDS["time"], "value"),
+    Output(_COLUMN_IDS["label"], "options"),
+    Output(_COLUMN_IDS["label"], "value"),
+    Output(_COLUMN_IDS["error"], "children"),
     Input("lc-processor-upload-lc", "contents"),
+    Input(_COLUMN_IDS["photometry"], "value"),
+    Input(_COLUMN_IDS["time"], "value"),
+    Input(_COLUMN_IDS["label"], "value"),
     State("lc-processor-upload-lc", "filename"),
     State("store-lc-processor-user-tab-id", "data"),
     prevent_initial_call=True,
 )
-def upload_lightcurve(contents, filename, user_tab_id):
-    """Ingests a file into the session cache.
+def upload_lightcurve(
+    contents, photometry_col, time_col, label_col, filename, user_tab_id
+):
+    """Ingests a file into the session cache, or reads it again on other columns.
+
+    An upload keeps the raw file in the session cache and uses the default columns.
+    A change in a column select reads that stored file again on the new columns;
+    the page is reset as for a fresh upload.
 
     Args:
         contents: ``dcc.Upload`` payload.
+        photometry_col: Photometry column select value.
+        time_col: Time column select value.
+        label_col: Label column select value.
         filename: Original filename.
         user_tab_id: Existing tab id, if any.
 
     Returns:
         tuple: Tab id, revision, UI chrome, upload chip, cleared overlay, stem,
         domain, ephemeris, calibration fields, crop reset, cleared selection
-        and zoom stores.
+        and zoom stores, and the column controls.
     """
-    if contents is None:
-        raise PreventUpdate
+    trigger = ctx.triggered_id
+    stored = None
+    if trigger == "lc-processor-upload-lc":
+        if contents is None:
+            raise PreventUpdate
+        request = (None, None, None)
+    else:
+        stored = read_page_blob(PAGE_NAMESPACE, user_tab_id, UPLOAD_CHOICE_BLOB)
+        if not stored:
+            raise PreventUpdate
+        request = _column_request(
+            trigger, photometry_col, time_col, label_col, stored["choice"]
+        )
+        if request is None:
+            raise PreventUpdate
+        filename = stored.get("filename")
     try:
-        _content_type, content_string = contents.split(",", 1)
-        decoded = base64.b64decode(content_string)
         source_name = filename or "uploaded"
-        lcd = ingest_lightcurve_file(BytesIO(decoded), source_name)
+        if stored is None:
+            _content_type, content_string = contents.split(",", 1)
+            decoded = base64.b64decode(content_string)
+        else:
+            decoded = read_page_bytes(PAGE_NAMESPACE, user_tab_id, UPLOAD_RAW_BLOB)
+            if decoded is None:
+                raise PipeException(
+                    "The uploaded file is no longer kept for this tab; upload it again."
+                )
+        lcd, choice = ingest_lightcurve_with_choice(
+            BytesIO(decoded),
+            source_name,
+            photometry=request[0],
+            time=request[1],
+            label=request[2],
+        )
         if user_tab_id is None:
             user_tab_id = generate_user_tab_id()
+        if stored is None:
+            write_page_bytes(PAGE_NAMESPACE, user_tab_id, UPLOAD_RAW_BLOB, decoded)
+        choice_payload = column_choice_payload(choice)
+        write_page_blob(
+            PAGE_NAMESPACE,
+            user_tab_id,
+            UPLOAD_CHOICE_BLOB,
+            {"filename": source_name, "choice": choice_payload},
+        )
         write_serialized_lc(PAGE_NAMESPACE, user_tab_id, lcd.serialize())
         _clear_fit_blobs(user_tab_id)
         _clear_reference_extrema(user_tab_id)
@@ -1958,7 +2079,7 @@ def upload_lightcurve(contents, filename, user_tab_id):
             ui_payload,
             _upload_status(source_name, tone="ok"),
             None,
-            _readiness_alert(lcd),
+            _readiness_alert(lcd, choice),
             export_stem,
             domain,
             lcd.period,
@@ -1977,44 +2098,28 @@ def upload_lightcurve(contents, filename, user_tab_id):
             False,
             [],
             None,
+            *column_choice_outputs(choice_payload),
         )
     except Exception as exc:
         logger.error("Lightcurve processor upload failed: %s", filename)
         logger.exception("Lightcurve processor upload error")
-        return (
-            no_update,
-            no_update,
-            no_update,
-            _upload_status(filename or "upload", tone="error"),
-            upload_failure_detail(
-                "Lightcurve upload failed",
-                format_user_upload_error(exc),
-            ),
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            None,  # a failed upload: whatever stands in Time origin is now the user's input
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
-            no_update,
+        n_outputs = len(ctx.outputs_list)
+        if stored is not None:
+            # A column switch failed: keep the current curve, put the selects back.
+            result = [no_update] * n_outputs
+            result[5] = status_alert(
+                f"Could not use these columns: {format_user_upload_error(exc)}", "warning"
+            )
+            result[-7:] = column_choice_outputs(stored["choice"])
+            return tuple(result)
+        result = [no_update] * n_outputs
+        result[3] = _upload_status(filename or "upload", tone="error")
+        result[4] = upload_failure_detail(
+            "Lightcurve upload failed",
+            format_user_upload_error(exc),
         )
+        result[17] = None  # a failed upload: whatever stands in Time origin is now the user's input
+        return tuple(result)
 
 
 @callback(
@@ -2060,6 +2165,37 @@ def restore_processor_curve_controls(user_tab_id):
         _display_epoch_value(lcd),
         *_photcal_form_outputs(lcd),
     )
+
+
+@callback(
+    Output(_COLUMN_IDS["photometry"], "options", allow_duplicate=True),
+    Output(_COLUMN_IDS["photometry"], "value", allow_duplicate=True),
+    Output(_COLUMN_IDS["time"], "options", allow_duplicate=True),
+    Output(_COLUMN_IDS["time"], "value", allow_duplicate=True),
+    Output(_COLUMN_IDS["label"], "options", allow_duplicate=True),
+    Output(_COLUMN_IDS["label"], "value", allow_duplicate=True),
+    Output(_COLUMN_IDS["error"], "children", allow_duplicate=True),
+    Input("store-lc-processor-user-tab-id", "data"),
+    prevent_initial_call="initial_duplicate",
+)
+def restore_processor_column_choice(user_tab_id):
+    """Refills the column selects from the session cache after a page reload.
+
+    The upload callback sees the selects showing the stored choice and does nothing.
+
+    Args:
+        user_tab_id (str, optional): Browser tab id from session storage.
+
+    Returns:
+        tuple: Column select options and values, and the error-column text.
+
+    Raises:
+        PreventUpdate: When no upload is stored for this tab.
+    """
+    stored = read_page_blob(PAGE_NAMESPACE, user_tab_id, UPLOAD_CHOICE_BLOB)
+    if not stored or not has_cached_lc(PAGE_NAMESPACE, user_tab_id):
+        raise PreventUpdate
+    return column_choice_outputs(stored.get("choice"))
 
 
 @callback(

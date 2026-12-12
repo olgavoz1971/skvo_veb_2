@@ -216,6 +216,7 @@ def ingest_volightcurve_file(
     filename: str,
     *,
     table_id: str | int | None = None,
+    drop_empty_rows: bool = True,
 ) -> VOLightCurve:
     """Canonical user-upload ingest: always returns a ``VOLightCurve``.
 
@@ -226,6 +227,9 @@ def ingest_volightcurve_file(
         file_source (str or file-like): Path or open binary stream.
         filename (str): Original upload filename (required for format detection).
         table_id (str or int, optional): Select one embedded VOTable table.
+        drop_empty_rows (bool): Drop rows without a time (first time column) or
+            without any photometry. ``False`` for callers that drop rows for their
+            chosen columns (``drop_rows_empty_in_choice``).
 
     Returns:
         VOLightCurve: Parsed lightcurve with timescale and photometry metadata.
@@ -247,8 +251,9 @@ def ingest_volightcurve_file(
             raise
         logger.error("read_lightcurve failed for %s: %s", filename, exc)
         raise PipeException(str(exc)) from exc
-    drop_rows_without_time(volc)
-    drop_rows_without_photometry(volc)
+    if drop_empty_rows:
+        drop_rows_without_time(volc)
+        drop_rows_without_photometry(volc)
     return volc
 
 
@@ -256,6 +261,7 @@ def ingest_volightcurve_file(
 # observation time, or no photometry at all (``readiness_report`` reports them).
 ROWS_WITHOUT_TIME_ATTR = "skvo_rows_without_time"
 ROWS_WITHOUT_PHOTOMETRY_ATTR = "skvo_rows_without_photometry"
+ROWS_SKIPPED_COLUMNS_ATTR = "skvo_rows_skipped_columns"  # set by drop_rows_empty_in_choice
 
 
 def _empty_cells(column) -> np.ndarray | None:
@@ -381,8 +387,64 @@ def ingest_lightcurve_file(file_source, filename: str):
     Returns:
         CurveDash: Parsed application lightcurve state.
     """
-    volc = ingest_volightcurve_file(file_source, filename)
-    return volc_to_curvedash(volc, filename)
+    lcd, _choice = ingest_lightcurve_with_choice(file_source, filename)
+    return lcd
+
+
+def ingest_lightcurve_with_choice(
+    file_source,
+    filename: str,
+    *,
+    photometry: str | None = None,
+    time: str | None = None,
+    label: str | None = None,
+):
+    """Ingests an uploaded lightcurve on the chosen columns (``choose_columns``).
+
+    Rows without a value in the chosen time or photometry column are dropped and
+    counted (``drop_rows_empty_in_choice``); the readiness report carries the counts.
+
+    Args:
+        file_source (str or file-like): Path or open binary stream.
+        filename (str): Original upload filename used for format detection.
+        photometry (str, optional): Photometry column picked by the user.
+        time (str, optional): Time column picked by the user.
+        label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+
+    Returns:
+        tuple: ``(CurveDash, ColumnChoice)``.
+
+    Raises:
+        PipeException: On a read failure, a picked column that is not a candidate,
+            or no row left.
+    """
+    volc = ingest_volightcurve_file(file_source, filename, drop_empty_rows=False)
+    try:
+        choice = choose_columns(volc, photometry=photometry, time=time, label=label)
+    except ValueError as exc:
+        raise PipeException(str(exc)) from exc
+    drop_rows_empty_in_choice(volc, choice)
+    lcd = volc_to_curvedash(volc, filename, choice=choice)
+    return lcd, choice
+
+
+def column_choice_message(choice: "ColumnChoice") -> str | None:
+    """Says which time column was used when the file does not settle it.
+
+    Args:
+        choice (ColumnChoice): Result of ``choose_columns``.
+
+    Returns:
+        str or None: One sentence, or ``None`` when the time column was linked to
+            the photometry, the only one, or picked by the user.
+    """
+    if choice.time_reason != TIME_FIRST_OF_SEVERAL:
+        return None
+    return (
+        f"The file has {len(choice.time_candidates)} time columns and does not link "
+        f"any of them to {choice.photometry!r}; {choice.time!r} is used. "
+        "Change it under Columns."
+    )
 
 
 # We need this to tame our float types zoo
@@ -1543,8 +1605,10 @@ def paired_error_column(volc: VOLightCurve, primary_col: str) -> str | None:
     whose ``PhotDM`` is the same object as the photometry column's. This is not
     an IVOA rule. When the lightcurve has no such reference, the pairing is
     accepted only if it is unambiguous: one candidate column and one error
-    column in that domain. Otherwise no error column is returned; another
-    column's errors are never borrowed.
+    column in that domain. One legacy layout is also accepted: older Skvo
+    exports pair ``phot`` with ``flux_error`` when that is the file's only error
+    column. Otherwise no error column is returned; another column's errors are
+    never borrowed.
 
     Args:
         volc (VOLightCurve): Parsed lightcurve container.
@@ -1573,7 +1637,35 @@ def paired_error_column(volc: VOLightCurve, primary_col: str) -> str | None:
     domain_cols = mag_cols if is_mag else flux_cols
     if len(domain_cols) == 1 and len(error_cols) == 1:
         return error_cols[0]
+    if _is_legacy_phot_flux_error_pair(volc, primary_col):
+        return LEGACY_PHOT_ERROR_COLUMN
     return None
+
+
+# Older Skvo exports (``# jd phot flux_error label``) wrote the magnitude error of
+# ``phot`` under the name ``flux_error``; ingest then reads it as a flux error.
+LEGACY_PHOT_COLUMN = "phot"
+LEGACY_PHOT_ERROR_COLUMN = "flux_error"
+
+
+def _is_legacy_phot_flux_error_pair(volc: VOLightCurve, primary_col: str) -> bool:
+    """True for the legacy Skvo layout: ``phot`` with ``flux_error`` as its only error.
+
+    The pairing holds only when the photometry column is named ``phot``, a column
+    named ``flux_error`` exists, and the file has no other error column.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container.
+        primary_col (str): Chosen photometry column name.
+
+    Returns:
+        bool: True when ``flux_error`` is the error column of ``phot``.
+    """
+    if primary_col != LEGACY_PHOT_COLUMN:
+        return False
+    if LEGACY_PHOT_ERROR_COLUMN not in volc.table.colnames:
+        return False
+    return set(get_error_colnames(volc.table)) <= {LEGACY_PHOT_ERROR_COLUMN}
 
 
 # Label choice meaning "no label column" (the default label is chosen with ``None``).
@@ -1745,8 +1837,8 @@ def drop_rows_empty_in_choice(volc: VOLightCurve, choice: ColumnChoice) -> tuple
     Only the chosen columns count: in a Gaia file with all bands, choosing ``bp_mag``
     drops the transits without a BP measurement, and choosing ``g_mag`` drops none.
     Empty errors and labels do not drop a row. The counts are stored on ``volc``
-    (``ROWS_WITHOUT_TIME_ATTR``, ``ROWS_WITHOUT_PHOTOMETRY_ATTR``) for the page
-    message. A row with neither is counted once, as a row without a time.
+    (``ROWS_WITHOUT_TIME_ATTR``, ``ROWS_WITHOUT_PHOTOMETRY_ATTR``, with the column
+    names in ``ROWS_SKIPPED_COLUMNS_ATTR``) for the page message. A row with neither is counted once, as a row without a time.
 
     Args:
         volc (VOLightCurve): Freshly read lightcurve (changed in place).
@@ -1766,6 +1858,7 @@ def drop_rows_empty_in_choice(volc: VOLightCurve, choice: ColumnChoice) -> tuple
     n_no_time, n_no_phot = int(no_time.sum()), int(no_phot.sum())
     setattr(volc, ROWS_WITHOUT_TIME_ATTR, n_no_time)
     setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, n_no_phot)
+    setattr(volc, ROWS_SKIPPED_COLUMNS_ATTR, {"time": choice.time, "photometry": choice.photometry})
     bad = no_time | no_phot
     if n_rows and bad.all():
         raise PipeException(
@@ -1941,6 +2034,7 @@ def volc_to_curvedash(
     filename: str,
     preserve_photcal: bool = True,
     primary_col: str | None = None,
+    choice: ColumnChoice | None = None,
 ):
     """Converts a VOLightCurve instance into a CurveDash instance.
 
@@ -1963,6 +2057,9 @@ def volc_to_curvedash(
             must be one of ``list_photometry_candidates``; its error column is
             found by ``paired_error_column``. ``None`` keeps the default
             column and error-column rules.
+        choice (ColumnChoice, optional): Result of ``choose_columns``; when given it
+            sets the time, photometry, error and label columns (``primary_col`` is
+            then ignored), and ``label=None`` means no label.
 
     Returns:
         CurveDash: The populated CurveDash instance.
@@ -1974,6 +2071,11 @@ def volc_to_curvedash(
     from skvo_veb.utils.curve_dash import CurveDash
 
     _ = preserve_photcal
+    if choice is not None:
+        return _volc_to_curvedash_with(
+            volc, filename, choice.time, choice.photometry, choice.error,
+            choice.label, use_sector_label=not choice.label_candidates,
+        )
     time_cols = get_time_colnames(volc)
     if not time_cols:
         for name in ['obs_time', 'time', 'jd', 'mjd']:
@@ -1984,7 +2086,6 @@ def volc_to_curvedash(
         raise ValueError("No time column found in the uploaded file.")
 
     time_col = time_cols[0]
-    jd_absolute = _absolute_jd_from_time_column(volc, time_col)
 
     if primary_col is None:
         phot_col = _resolve_photometry_column(volc)
@@ -2003,6 +2104,43 @@ def volc_to_curvedash(
         if err_col is None:
             logger.warning("No error column pairs with photometry column %r.", phot_col)
 
+    if primary_col is None:
+        err_col = _resolve_photometry_error_column(volc, phot_col)
+    label_cols = get_label_colnames(volc.table)
+    return _volc_to_curvedash_with(
+        volc, filename, time_col, phot_col, err_col,
+        label_cols[0] if label_cols else None, use_sector_label=True,
+    )
+
+
+def _volc_to_curvedash_with(
+    volc: VOLightCurve,
+    filename: str,
+    time_col: str,
+    phot_col: str,
+    err_col: str | None,
+    label_col: str | None,
+    *,
+    use_sector_label: bool,
+):
+    """Builds the ``CurveDash`` from the columns ``volc_to_curvedash`` settled on.
+
+    Args:
+        volc (VOLightCurve): The parsed lightcurve.
+        filename (str): The name of the uploaded file.
+        time_col (str): Time column.
+        phot_col (str): Photometry column.
+        err_col (str or None): Its error column; ``None`` gives zero errors.
+        label_col (str or None): Label column, or ``None``.
+        use_sector_label (bool): Without a label column, label every row with the
+            single TESS sector in the table metadata, if there is one.
+
+    Returns:
+        CurveDash: The populated CurveDash instance.
+    """
+    from skvo_veb.utils.curve_dash import CurveDash
+
+    jd_absolute = _absolute_jd_from_time_column(volc, time_col)
     phot_vals = volc[phot_col]
     if hasattr(phot_vals, 'value'):
         phot_vals = phot_vals.value
@@ -2011,9 +2149,6 @@ def volc_to_curvedash(
     is_mag = is_mag_column(volc.table, phot_col)
     photcal_meta = _extract_photcal_meta(volc, phot_col)
 
-    if primary_col is None:
-        err_col = _resolve_photometry_error_column(volc, phot_col)
-
     if err_col:
         err_vals = volc[err_col]
         if hasattr(err_vals, 'value'):
@@ -2021,8 +2156,6 @@ def volc_to_curvedash(
     else:
         err_vals = np.zeros_like(phot_vals)
 
-    label_cols = get_label_colnames(volc.table)
-    label_col = label_cols[0] if label_cols else None
     label_ucd = None
     if label_col:
         label_meta = volc.table[label_col].info.meta or {}
@@ -2033,7 +2166,7 @@ def volc_to_curvedash(
             label_vals = label_vals.value
     else:
         label_vals = None
-        sectors_meta = _parse_list_meta(meta.get('sectors'))
+        sectors_meta = _parse_list_meta(meta.get('sectors')) if use_sector_label else None
         if sectors_meta and len(sectors_meta) == 1:
             try:
                 sector_id = int(sectors_meta[0])
