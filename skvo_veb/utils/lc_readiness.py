@@ -19,6 +19,13 @@ READINESS_KEY_TIME = "time_problems"
 READINESS_KEY_UNITS = "unit_findings"
 READINESS_KEY_CONVERSION = "conversion_problems"
 READINESS_KEY_SUGGESTIONS = "suggestions"
+READINESS_KEY_ROWS_WITHOUT_TIME = "rows_without_time"
+READINESS_KEY_ROWS_WITHOUT_PHOTOMETRY = "rows_without_photometry"
+
+# Set by ``lc_bridge.drop_rows_without_time`` and ``drop_rows_without_photometry``
+# on an uploaded VOLightCurve.
+_ROWS_WITHOUT_TIME_ATTR = "skvo_rows_without_time"
+_ROWS_WITHOUT_PHOTOMETRY_ATTR = "skvo_rows_without_photometry"
 
 
 def readiness_report(volc: VOLightCurve, phot_col: str | None = None) -> dict:
@@ -32,9 +39,11 @@ def readiness_report(volc: VOLightCurve, phot_col: str | None = None) -> dict:
     Returns:
         dict: JSON-safe report with ``time_problems`` (list of sentences),
             ``unit_findings`` (key to list of sentences), ``conversion_problems``
-            (list of sentences for ``phot_col``, empty without it) and ``suggestions``
-            (``time_system`` and ``calibration`` values with a ``reasons`` map). Empty
-            parts are empty containers, so the report is always complete.
+            (list of sentences for ``phot_col``, empty without it), ``suggestions``
+            (``time_system`` and ``calibration`` values with a ``reasons`` map),
+            ``rows_without_time`` and ``rows_without_photometry`` (rows dropped at
+            upload for having no observation time, or no flux or magnitude at all).
+            Empty parts are empty containers or 0, so the report is always complete.
     """
     unit_findings: dict[str, list[str]] = {}
     for key, report in volc.check_units().items():
@@ -57,11 +66,15 @@ def readiness_report(volc: VOLightCurve, phot_col: str | None = None) -> dict:
         READINESS_KEY_UNITS: unit_findings,
         READINESS_KEY_CONVERSION: conversion,
         READINESS_KEY_SUGGESTIONS: suggestions,
+        READINESS_KEY_ROWS_WITHOUT_TIME: int(getattr(volc, _ROWS_WITHOUT_TIME_ATTR, 0) or 0),
+        READINESS_KEY_ROWS_WITHOUT_PHOTOMETRY: int(
+            getattr(volc, _ROWS_WITHOUT_PHOTOMETRY_ATTR, 0) or 0
+        ),
     }
 
 
 def readiness_message(report: dict | None) -> str | None:
-    """Turns a readiness report into one very short user-facing sentence.
+    """Turns a readiness report into a very short user-facing message.
 
     The details stay in the report; the user sees only that something is missing and
     where suggested values can be reviewed and applied.
@@ -70,15 +83,26 @@ def readiness_message(report: dict | None) -> str | None:
         report (dict, optional): Result of :func:`readiness_report`.
 
     Returns:
-        str or None: The sentence, or ``None`` when nothing is missing.
+        str or None: The message, or ``None`` when nothing was skipped or is missing.
     """
     if not report:
         return None
+    sentences = []
+    for key, what in (
+        (READINESS_KEY_ROWS_WITHOUT_TIME, "an observation time"),
+        (READINESS_KEY_ROWS_WITHOUT_PHOTOMETRY, "any flux or magnitude"),
+    ):
+        skipped = int(report.get(key) or 0)
+        if skipped:
+            rows, verb = ("row", "was") if skipped == 1 else ("rows", "were")
+            sentences.append(f"{skipped} {rows} without {what} {verb} skipped.")
     missing = (
         report.get(READINESS_KEY_TIME)
         or report.get(READINESS_KEY_UNITS)
         or report.get(READINESS_KEY_CONVERSION)
     )
-    if not missing:
-        return None
-    return "Some metadata is missing. Open Calibration to review it and apply suggested values."
+    if missing:
+        sentences.append(
+            "Some metadata is missing. Open Calibration to review it and apply suggested values."
+        )
+    return " ".join(sentences) or None

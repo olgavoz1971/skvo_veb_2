@@ -233,7 +233,7 @@ def ingest_volightcurve_file(
         PipeException: On unsupported format or parse failure.
     """
     try:
-        return read_lightcurve(
+        volc = read_lightcurve(
             file_source,
             filename=filename,
             table_id=table_id,
@@ -246,6 +246,116 @@ def ingest_volightcurve_file(
             raise
         logger.error("read_lightcurve failed for %s: %s", filename, exc)
         raise PipeException(str(exc)) from exc
+    drop_rows_without_time(volc)
+    drop_rows_without_photometry(volc)
+    return volc
+
+
+# Attributes set on an uploaded VOLightCurve: numbers of rows dropped for having no
+# observation time, or no photometry at all (``readiness_report`` reports them).
+ROWS_WITHOUT_TIME_ATTR = "skvo_rows_without_time"
+ROWS_WITHOUT_PHOTOMETRY_ATTR = "skvo_rows_without_photometry"
+
+
+def _empty_cells(column) -> np.ndarray | None:
+    """Marks the cells of a column that are empty (masked) or not a finite number.
+
+    Args:
+        column: Table column.
+
+    Returns:
+        numpy.ndarray or None: Boolean mask, or ``None`` when the values are not numbers
+            (then nothing can be said about them here).
+    """
+    try:
+        values = np.ma.filled(np.ma.asarray(column, dtype=float), np.nan)
+    except (TypeError, ValueError):
+        return None
+    return np.ma.getmaskarray(column) | ~np.isfinite(values)
+
+
+def drop_rows_without_photometry(volc: VOLightCurve) -> int:
+    """Drops the rows where every flux and magnitude column is empty.
+
+    Error columns do not count: a row with only an error has nothing to plot. A row
+    with at least one flux or magnitude value is kept. Such empty rows come, for
+    example, from a Gaia epoch photometry file with all bands split per band. The
+    number dropped is stored on ``volc`` (``ROWS_WITHOUT_PHOTOMETRY_ATTR``) so the
+    upload message can say so. Nothing is dropped when there is no flux or magnitude
+    column, or their values are not numbers; the later steps report that.
+
+    Args:
+        volc (VOLightCurve): Freshly read lightcurve (changed in place).
+
+    Returns:
+        int: Number of rows dropped.
+
+    Raises:
+        PipeException: When no row has a flux or magnitude value.
+    """
+    setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, 0)
+    phot_cols = list(dict.fromkeys(get_mag_colnames(volc) + get_flux_colnames(volc)))
+    if not phot_cols or len(volc.table) == 0:
+        return 0
+    masks = [_empty_cells(volc.table[name]) for name in phot_cols]
+    if any(mask is None for mask in masks):
+        return 0
+    bad = np.logical_and.reduce(masks)
+    n_bad = int(np.sum(bad))
+    if n_bad == 0:
+        return 0
+    if n_bad == len(volc.table):
+        raise PipeException(
+            f"No row has a flux or magnitude value (columns {', '.join(phot_cols)} are empty)."
+        )
+    volc.table.remove_rows(np.flatnonzero(bad))
+    setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, n_bad)
+    logger.info(
+        "Dropped %d row(s) without any flux or magnitude (columns %s).",
+        n_bad, ", ".join(phot_cols),
+    )
+    return n_bad
+
+
+def drop_rows_without_time(volc: VOLightCurve) -> int:
+    """Drops the rows whose observation time is empty or not a finite number.
+
+    Such rows come, for example, from a Gaia epoch photometry file with all bands that
+    was split per band: transits without a BP or RP measurement keep an empty time.
+    A row without a time cannot be placed on the light curve. The number dropped is
+    stored on ``volc`` (``ROWS_WITHOUT_TIME_ATTR``) so the upload message can say so.
+    Nothing is dropped when there is no time column or its values are not numbers;
+    the later steps report that.
+
+    Args:
+        volc (VOLightCurve): Freshly read lightcurve (changed in place).
+
+    Returns:
+        int: Number of rows dropped.
+
+    Raises:
+        PipeException: When no row has an observation time.
+    """
+    setattr(volc, ROWS_WITHOUT_TIME_ATTR, 0)
+    time_cols = get_time_colnames(volc)
+    if not time_cols or len(volc.table) == 0:
+        return 0
+    bad = _empty_cells(volc.table[time_cols[0]])
+    if bad is None:
+        return 0
+    n_bad = int(np.sum(bad))
+    if n_bad == 0:
+        return 0
+    if n_bad == len(volc.table):
+        raise PipeException(
+            f"No row has an observation time (column {time_cols[0]!r} is empty)."
+        )
+    volc.table.remove_rows(np.flatnonzero(bad))
+    setattr(volc, ROWS_WITHOUT_TIME_ATTR, n_bad)
+    logger.info(
+        "Dropped %d row(s) without an observation time (column %s).", n_bad, time_cols[0]
+    )
+    return n_bad
 
 
 def ingest_lightcurve_file(file_source, filename: str):
