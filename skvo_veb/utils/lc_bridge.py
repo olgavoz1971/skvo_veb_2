@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -1573,6 +1574,210 @@ def paired_error_column(volc: VOLightCurve, primary_col: str) -> str | None:
     if len(domain_cols) == 1 and len(error_cols) == 1:
         return error_cols[0]
     return None
+
+
+# Label choice meaning "no label column" (the default label is chosen with ``None``).
+NO_LABEL = ""
+
+# Why ``ColumnChoice.time`` is the time column it is.
+TIME_CHOSEN = "chosen"  # the user picked it
+TIME_LINKED = "linked"  # it is in the photometry column's own PHOTCAL group
+TIME_ONLY = "only"  # the file has one time column
+TIME_FIRST_OF_SEVERAL = "first_of_several"  # several, none linked: the first is used
+
+# Time column names accepted when no column has a ``time.epoch`` UCD.
+_FALLBACK_TIME_NAMES = ("obs_time", "time", "jd", "mjd")
+
+
+@dataclass(frozen=True)
+class ColumnChoice:
+    """The columns one page builds its lightcurve from, and what it could choose instead.
+
+    Attributes:
+        photometry (str): Plotted magnitude or flux column.
+        error (str or None): Its uncertainty column (``paired_error_column``).
+        time (str): Observation time column.
+        time_reason (str): ``TIME_CHOSEN``, ``TIME_LINKED``, ``TIME_ONLY`` or
+            ``TIME_FIRST_OF_SEVERAL`` (the page must say which column it used).
+        label (str or None): Per-row label column, ``None`` for no label.
+        photometry_candidates (list of dict): ``list_photometry_candidates``.
+        time_candidates (list of str): Every time column.
+        label_candidates (list of str): ``VOLightCurve.list_label_candidates``;
+            the first is the default label.
+    """
+
+    photometry: str
+    error: str | None
+    time: str
+    time_reason: str
+    label: str | None
+    photometry_candidates: list = field(default_factory=list)
+    time_candidates: list = field(default_factory=list)
+    label_candidates: list = field(default_factory=list)
+
+
+def _time_candidates(volc: VOLightCurve) -> list[str]:
+    """Lists the time columns: by ``time.epoch`` UCD, else by a few known names.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container.
+
+    Returns:
+        list of str: Time column names, possibly empty.
+    """
+    time_cols = list(get_time_colnames(volc))
+    if time_cols:
+        return time_cols
+    return [name for name in _FALLBACK_TIME_NAMES if name in volc.table.colnames][:1]
+
+
+def _linked_time_columns(volc: VOLightCurve, photometry: str, time_cols: list[str]) -> list[str]:
+    """Lists the time columns in the same PHOTCAL group as a photometry column.
+
+    Gaia DR4 epoch photometry puts ``bp_obs_time`` in the group of ``bp_mag`` and
+    ``bp_flux``, so the reader gives them the same ``PhotDM`` object. As with
+    ``paired_error_column``, this is the provider's grouping, not an IVOA rule.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container.
+        photometry (str): Chosen photometry column.
+        time_cols (list of str): Time column names.
+
+    Returns:
+        list of str: Linked time columns in table order.
+    """
+    photdms = getattr(volc, "photdms", None) or {}
+    photdm = photdms.get(str(photometry).strip().lower())
+    if photdm is None:
+        return []
+    return [name for name in time_cols if photdms.get(str(name).strip().lower()) is photdm]
+
+
+def choose_columns(
+    volc: VOLightCurve,
+    photometry: str | None = None,
+    time: str | None = None,
+    label: str | None = None,
+) -> ColumnChoice:
+    """Chooses the time, photometry, error and label columns, the same way on every page.
+
+    Each argument left as ``None`` takes its default:
+
+    * photometry: the first magnitude column with a finite value, else the first
+      flux column (``_resolve_photometry_column``);
+    * error: always the column paired with the photometry (``paired_error_column``);
+      another column's errors are never borrowed;
+    * time: the time column in the photometry column's PHOTCAL group; else the only
+      time column; else the first of several, with ``time_reason`` saying so;
+    * label: the first of ``VOLightCurve.list_label_candidates``. ``NO_LABEL`` asks
+      for no label.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container.
+        photometry (str, optional): Photometry column picked by the user.
+        time (str, optional): Time column picked by the user.
+        label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+
+    Returns:
+        ColumnChoice: The chosen columns and the candidates for each choice.
+
+    Raises:
+        ValueError: If the file has no time or photometry column, or a picked column
+            is not one of the candidates.
+    """
+    photometry_candidates = list_photometry_candidates(volc)
+    if photometry is None:
+        photometry = _resolve_photometry_column(volc)
+        if not photometry:
+            raise ValueError("No photometry (flux or magnitude) column found in the uploaded file.")
+    else:
+        allowed = [c["column"] for c in photometry_candidates]
+        if photometry not in allowed:
+            raise ValueError(
+                f"{photometry!r} is not a photometry column of this lightcurve; "
+                f"available: {allowed}."
+            )
+    error = paired_error_column(volc, photometry)
+
+    time_candidates = _time_candidates(volc)
+    if not time_candidates:
+        raise ValueError("No time column found in the uploaded file.")
+    if time is not None:
+        if time not in time_candidates:
+            raise ValueError(
+                f"{time!r} is not a time column of this lightcurve; available: {time_candidates}."
+            )
+        time_reason = TIME_CHOSEN
+    else:
+        linked = _linked_time_columns(volc, photometry, time_candidates)
+        if len(linked) == 1:
+            time, time_reason = linked[0], TIME_LINKED
+        elif len(time_candidates) == 1:
+            time, time_reason = time_candidates[0], TIME_ONLY
+        else:
+            time, time_reason = time_candidates[0], TIME_FIRST_OF_SEVERAL
+
+    label_candidates = volc.list_label_candidates()
+    if label is None:
+        label = label_candidates[0] if label_candidates else None
+    elif label == NO_LABEL:
+        label = None
+    elif label not in label_candidates:
+        raise ValueError(
+            f"{label!r} is not a label column of this lightcurve; available: {label_candidates}."
+        )
+
+    return ColumnChoice(
+        photometry=photometry,
+        error=error,
+        time=time,
+        time_reason=time_reason,
+        label=label,
+        photometry_candidates=photometry_candidates,
+        time_candidates=time_candidates,
+        label_candidates=label_candidates,
+    )
+
+
+def drop_rows_empty_in_choice(volc: VOLightCurve, choice: ColumnChoice) -> tuple[int, int]:
+    """Drops the rows with no value in the chosen time or the chosen photometry column.
+
+    Only the chosen columns count: in a Gaia file with all bands, choosing ``bp_mag``
+    drops the transits without a BP measurement, and choosing ``g_mag`` drops none.
+    Empty errors and labels do not drop a row. The counts are stored on ``volc``
+    (``ROWS_WITHOUT_TIME_ATTR``, ``ROWS_WITHOUT_PHOTOMETRY_ATTR``) for the page
+    message. A row with neither is counted once, as a row without a time.
+
+    Args:
+        volc (VOLightCurve): Freshly read lightcurve (changed in place).
+        choice (ColumnChoice): Result of ``choose_columns`` for ``volc``.
+
+    Returns:
+        tuple of int: Rows dropped for no time, rows dropped for no photometry.
+
+    Raises:
+        PipeException: When no row has both a time and a photometry value.
+    """
+    n_rows = len(volc.table)
+    no_time = _empty_cells(volc.table[choice.time])
+    no_phot = _empty_cells(volc.table[choice.photometry])
+    no_time = np.zeros(n_rows, dtype=bool) if no_time is None else no_time
+    no_phot = np.zeros(n_rows, dtype=bool) if no_phot is None else no_phot & ~no_time
+    n_no_time, n_no_phot = int(no_time.sum()), int(no_phot.sum())
+    setattr(volc, ROWS_WITHOUT_TIME_ATTR, n_no_time)
+    setattr(volc, ROWS_WITHOUT_PHOTOMETRY_ATTR, n_no_phot)
+    bad = no_time | no_phot
+    if n_rows and bad.all():
+        raise PipeException(
+            f"No row has both a time in {choice.time!r} and a value in {choice.photometry!r}."
+        )
+    if bad.any():
+        volc.table.remove_rows(np.flatnonzero(bad))
+        logger.info(
+            "Dropped %d row(s) without a time (%s) and %d without photometry (%s).",
+            n_no_time, choice.time, n_no_phot, choice.photometry,
+        )
+    return n_no_time, n_no_phot
 
 
 def _resolve_photometry_column(volc: VOLightCurve) -> str | None:
