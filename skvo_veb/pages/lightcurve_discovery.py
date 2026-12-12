@@ -31,6 +31,7 @@ from skvo_veb.utils.lc_config import (
     DOMAIN_FLUX,
     DOMAIN_MAG,
     EXPORT_FORMAT_OPTIONS,
+    METADATA_KEY_VO_ENVELOPE,
     TIME_AXIS_DATE,
     TIME_AXIS_MJD,
     display_epoch_offset,
@@ -67,7 +68,7 @@ from skvo_veb.utils.lc_discovery_search import (
     run_catalog_search_for_mission,
 )
 from skvo_veb.utils.lc_discovery_time_bounds import parse_discovery_time_bounds
-from skvo_veb.utils.lc_figure import build_curvedash_scatter_figure
+from skvo_veb.utils.lc_figure import build_curvedash_scatter_figure, format_timesys_axis_suffix
 from skvo_veb.utils.lc_interaction import (
     apply_zoom_store_to_figure,
     delete_rows_by_perm_indices,
@@ -81,6 +82,12 @@ from skvo_veb.utils.lc_session_cache import (
 )
 from skvo_veb.utils.my_tools import PipeException, float_pattern, positive_float_pattern, safe_float
 from skvo_veb.utils.page_session import SESSION_STORE
+from skvo_veb.utils.vsx_ephemeris import (
+    apply_vsx_ephemeris,
+    find_vsx_star,
+    forget_vsx_source_if_changed,
+    vsx_ephemeris_message,
+)
 
 configure_logging()
 
@@ -810,6 +817,14 @@ def _lightcurve_tools_panel():
                 inputStyle={'marginRight': '4px'},
                 style={'marginBottom': '5px'},
             ),
+            dbc.Button(
+                'Get ephemeris from VSX',
+                id='lc_discovery_vsx_ephemeris_button',
+                size='sm',
+                title='Ask the AAVSO VSX index for the period and epoch of this star '
+                      '(replaces the current values)',
+                style={'width': '100%', 'marginBottom': '5px', 'font-size': label_font_size},
+            ),
             html.Details(
                 [
                     html.Summary('Folding', style={'font-size': group_label_font_size}),
@@ -876,6 +891,7 @@ def _lightcurve_tools_panel():
                         gap=2,
                     ),
                 ],
+                id='lc_discovery_folding_details',
                 open=False,
                 style={'marginBottom': '1px'},
             ),
@@ -1588,8 +1604,8 @@ def restore_lc_discovery_curve_controls(user_tab_id):
     except Exception as exc:
         logger.warning('Discovery restore curve controls failed: %s', exc)
         raise PreventUpdate from exc
-    period = lcd.period
-    period = None if not period else round(period, 5)
+    # Full precision: Recalc Phase writes the box value back onto the curve.
+    period = lcd.period or None
     logger.info('Discovery restored curve controls from session cache.')
     return (
         period,
@@ -1779,8 +1795,8 @@ def fetch_lc_discovery_lightcurve(
         }
         lcd.folded_view = bool(phase_view)
 
-        period = lcd.period
-        period = None if not period else round(period, 5)
+        # Full precision: Recalc Phase writes the box value back onto the curve.
+        period = lcd.period or None
         if period is None:
             fold_controls_style = {'display': 'none', 'min-height': '30px'}
             fold_warning_style = {'display': 'block'}
@@ -1946,6 +1962,7 @@ def fold_or_recalculate_lc_discovery_phase(n_clicks, phase_view, user_tab_id, pe
             lcd.period_unit = 'd'
         if epoch_value is not None:
             lcd.epoch = epoch_value + DISPLAY_EPOCH_JD
+        forget_vsx_source_if_changed(lcd)
 
         lcd.folded_view = bool(phase_view)
         lcd.recalc_phase()
@@ -1959,6 +1976,115 @@ def fold_or_recalculate_lc_discovery_phase(n_clicks, phase_view, user_tab_id, pe
             {'children': status_alert(str(exc), 'warning')},
         )
         return no_update, False
+
+
+def _vsx_lookup_name_and_position(lcd: CurveDash, photometry_choice):
+    """Returns the name and position used to find the light curve's star in VSX.
+
+    The light curve's own name and position come first; the catalogue row it was
+    fetched from fills what is missing.
+
+    Args:
+        lcd (CurveDash): Loaded lightcurve.
+        photometry_choice (dict, optional): ``store_lc_discovery_photometry_choice`` data.
+
+    Returns:
+        tuple: ``(name, ra_deg, dec_deg)``; any of them may be ``None``.
+    """
+    row = (photometry_choice or {}).get('catalog_row') or {}
+    name = lcd.lookup_name or lcd.name or row.get('object_name')
+    ra = safe_float(lcd.metadata.get('ra'))
+    dec = safe_float(lcd.metadata.get('dec'))
+    if ra is None or dec is None:
+        ra, dec = safe_float(row.get('ra_deg')), safe_float(row.get('dec_deg'))
+    return name, ra, dec
+
+
+def _time_system_words(lcd: CurveDash) -> str:
+    """Returns the light curve's time system for messages (``TCB, BARYCENTER``).
+
+    Args:
+        lcd (CurveDash): Loaded lightcurve.
+
+    Returns:
+        str: Time scale and reference position, or ``not declared``.
+    """
+    envelope = (lcd.metadata or {}).get(METADATA_KEY_VO_ENVELOPE) or {}
+    suffix = format_timesys_axis_suffix(lcd.timescale, envelope.get('refposition')).strip()
+    return suffix[1:-1] if suffix else 'not declared'
+
+
+@callback(
+    output=dict(
+        revision=Output('store_lc_discovery_lc_revision', 'data', allow_duplicate=True),
+        period_val=Output('lc_discovery_period_input', 'value', allow_duplicate=True),
+        epoch_val=Output('lc_discovery_epoch_input', 'value', allow_duplicate=True),
+        folding_open=Output('lc_discovery_folding_details', 'open', allow_duplicate=True),
+        fold_controls_style=Output('lc_discovery_fold_controls', 'style', allow_duplicate=True),
+        fold_warning_style=Output('lc_discovery_fold_warning_label', 'style', allow_duplicate=True),
+        plot_alert_message=Output('lc_discovery_plot_alert', 'children', allow_duplicate=True),
+    ),
+    inputs=dict(n_clicks=Input('lc_discovery_vsx_ephemeris_button', 'n_clicks')),
+    state=dict(
+        user_tab_id=State('store_lc_discovery_user_tab_id', 'data'),
+        photometry_choice=State('store_lc_discovery_photometry_choice', 'data'),
+    ),
+    running=[(Output('lc_discovery_vsx_ephemeris_button', 'disabled'), True, False)],
+    background=True,
+    prevent_initial_call=True,
+)
+def get_lc_discovery_vsx_ephemeris(n_clicks, user_tab_id, photometry_choice):
+    """Asks VSX for the period and epoch of the loaded star and puts them on the curve.
+
+    The VSX values replace the period and epoch of the cached ``CurveDash`` and fill the
+    Folding inputs (the user asked for them). The epoch is not converted between time
+    systems; the message says so.
+
+    Args:
+        n_clicks (int): Button click count.
+        user_tab_id (str, optional): Session cache key.
+        photometry_choice (dict, optional): Catalogue row of the loaded curve.
+
+    Returns:
+        dict: New revision, Folding inputs, Folding panel state and message.
+
+    Raises:
+        PreventUpdate: When the button was not clicked.
+    """
+    if not n_clicks:
+        raise PreventUpdate
+    unchanged = dict(
+        revision=no_update,
+        period_val=no_update,
+        epoch_val=no_update,
+        folding_open=no_update,
+        fold_controls_style=no_update,
+        fold_warning_style=no_update,
+    )
+    try:
+        if not user_tab_id or not has_cached_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id):
+            raise PipeException('Please, load a lightcurve first')
+        lcd = CurveDash.from_serialized(read_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id))
+        if lcd.lightcurve is None:
+            raise PipeException('Please, load a lightcurve first')
+        name, ra, dec = _vsx_lookup_name_and_position(lcd, photometry_choice)
+        match = find_vsx_star(name, ra, dec)
+        applied = apply_vsx_ephemeris(lcd, match)
+        write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
+        message = vsx_ephemeris_message(match, applied, _time_system_words(lcd))
+        logger.info('Discovery VSX ephemeris: %s', message)
+        return dict(
+            revision=_bump_lc_revision(),
+            period_val=lcd.period if lcd.period else None,
+            epoch_val=round(_display_epoch_value(lcd), 6),
+            folding_open=True,
+            fold_controls_style={'display': 'block', 'min-height': '30px'},
+            fold_warning_style={'display': 'none'},
+            plot_alert_message=status_alert(message, 'info'),
+        )
+    except Exception as exc:
+        logger.warning('lightcurve_discovery.get_lc_discovery_vsx_ephemeris: %s', exc)
+        return dict(unchanged, plot_alert_message=status_alert(str(exc), 'warning'))
 
 
 @callback(
