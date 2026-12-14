@@ -2017,7 +2017,7 @@ def _volc_to_curvedash_with(
         filename (str): The name of the uploaded file.
         time_col (str): Time column.
         phot_col (str): Photometry column.
-        err_col (str or None): Its error column; ``None`` gives zero errors.
+        err_col (str or None): Its error column; ``None`` gives NaN errors (no uncertainty).
         label_col (str or None): Label column, or ``None``.
         use_sector_label (bool): Without a label column, label every row with the
             single TESS sector in the table metadata, if there is one.
@@ -2041,7 +2041,7 @@ def _volc_to_curvedash_with(
         if hasattr(err_vals, 'value'):
             err_vals = err_vals.value
     else:
-        err_vals = np.zeros_like(phot_vals)
+        err_vals = np.full(np.shape(phot_vals), np.nan, dtype=float)  # no error: NaN, not 0.0
 
     label_ucd = None
     if label_col:
@@ -2218,11 +2218,31 @@ def _append_export_label_column(tab: Table, lcd, values) -> None:
     tab[name].info.meta["ucd"] = str(ucd)
 
 
+def _has_uncertainty(phot_err, keep: np.ndarray) -> bool:
+    """True when the exported rows have at least one finite uncertainty.
+
+    An error column with no finite value says nothing, so export leaves it out;
+    a file without an error column reads back the same way (no uncertainty).
+
+    Args:
+        phot_err (pandas.Series or None): ``CurveDash.phot_err``.
+        keep (numpy.ndarray): Boolean mask of the exported rows.
+
+    Returns:
+        bool: Whether to write the error column.
+    """
+    if phot_err is None:
+        return False
+    values = pd.to_numeric(pd.Series(phot_err.values[keep]), errors="coerce").to_numpy(dtype=float)
+    return bool(np.isfinite(values).any())
+
+
 def curvedash_to_table(lcd) -> Table:
     """Extracts a standards-oriented Astropy Table from a CurveDash instance.
 
     Strips application-only columns (``selected``, ``perm_index``, ``phase``) and
     maps the active photometric domain to ``obs_time``, ``phot``, and ``flux_error``.
+    ``flux_error`` is left out when no exported row has a finite uncertainty.
     ``obs_time`` is written in Modified Julian Date (MJD = JD - ``JD_TO_MJD``);
     the VOTable ``TIMESYS/@timeorigin`` must carry the same offset.
 
@@ -2246,7 +2266,7 @@ def curvedash_to_table(lcd) -> Table:
     t_out = Table()
     t_out['obs_time'] = lcd.jd.values[keep] - JD_TO_MJD
     t_out['phot'] = lcd.phot.values[keep]
-    if lcd.phot_err is not None:
+    if _has_uncertainty(lcd.phot_err, keep):
         t_out['flux_error'] = lcd.phot_err.values[keep]
 
     if lcd.label is not None and "label" in lcd.lightcurve.columns:
@@ -2340,7 +2360,8 @@ def curvedash_to_tabular_table(lcd) -> Table:
 
     Omits application-only columns (``phase``, ``selected``, ``perm_index``).
     Uses explicit ``mag``/``mag_err`` or ``flux``/``flux_err`` names (Ticket 8
-    Phase 2b) — never ambiguous ``phot``/``flux_error``.
+    Phase 2b) — never ambiguous ``phot``/``flux_error``. The error column is left
+    out when no exported row has a finite uncertainty.
 
     Args:
         lcd (CurveDash): Application lightcurve state container.
@@ -2366,7 +2387,7 @@ def curvedash_to_tabular_table(lcd) -> Table:
     tab = Table()
     tab["jd"] = lcd.jd.values[keep]
     tab[phot_name] = lcd.phot.values[keep]
-    if lcd.phot_err is not None:
+    if _has_uncertainty(lcd.phot_err, keep):
         tab[err_name] = lcd.phot_err.values[keep]
 
     phot_unit = lcd.phot_unit

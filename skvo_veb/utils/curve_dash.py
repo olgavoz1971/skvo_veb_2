@@ -192,7 +192,8 @@ class CurveDash:
             raise PipeException('Either flux or mag photometry must be supplied.')
 
         if phot_err_vals is None:
-            phot_err_vals = np.zeros_like(phot_vals, dtype=float)
+            # No uncertainty is NaN, never 0.0 (a zero error would claim a perfect value).
+            phot_err_vals = np.full(np.shape(phot_vals), np.nan, dtype=float)
         elif np.shape(phot_vals) != np.shape(phot_err_vals):
             raise PipeException('Photometry and uncertainty arrays must have equal length.')
 
@@ -211,6 +212,8 @@ class CurveDash:
         if domain == DOMAIN_FLUX:
             df.loc[df['flux'] <= 0, 'flux'] = np.nan
             df.loc[df['flux_err'] <= 0, 'flux_err'] = np.nan
+        else:
+            df.loc[df['mag_err'] <= 0, 'mag_err'] = np.nan
 
         df.loc[:, 'selected'] = 0
         df.loc[:, 'perm_index'] = df.index
@@ -275,7 +278,7 @@ class CurveDash:
         if jd_arr.shape != phot_arr.shape:
             raise PipeException("Time and photometry arrays must have equal length.")
         if err is None:
-            err_arr = np.zeros_like(phot_arr, dtype=float)
+            err_arr = np.full(phot_arr.shape, np.nan, dtype=float)
         else:
             err_arr = np.asarray(err, dtype=float)
             if err_arr.shape != phot_arr.shape:
@@ -304,6 +307,8 @@ class CurveDash:
         if resolved == DOMAIN_FLUX:
             df.loc[df["flux"] <= 0, "flux"] = np.nan
             df.loc[df["flux_err"] <= 0, "flux_err"] = np.nan
+        else:
+            df.loc[df["mag_err"] <= 0, "mag_err"] = np.nan
         df.loc[:, "selected"] = 0
         df.loc[:, "perm_index"] = df.index
         df.loc[:, "phase"] = 0.0
@@ -439,12 +444,12 @@ class CurveDash:
         t = CurveDash._read_table(file_obj, extension)
         if 'flux' in t.colnames:
             flux = t['flux']
-            flux_err = t['flux_err'] if 'flux_err' in t.colnames else 0
+            flux_err = t['flux_err'] if 'flux_err' in t.colnames else None
             flux_unit = str(getattr(t['flux'], 'unit', ''))
             phot_kwargs = dict(flux=flux, flux_err=flux_err, flux_unit=flux_unit, active_domain=DOMAIN_FLUX)
         elif 'mag' in t.colnames:
             mag = t['mag']
-            mag_err = t['mag_err'] if 'mag_err' in t.colnames else 0
+            mag_err = t['mag_err'] if 'mag_err' in t.colnames else None
             mag_unit = str(getattr(t['mag'], 'unit', 'mag'))
             phot_kwargs = dict(mag=mag, mag_err=mag_err, mag_unit=mag_unit, active_domain=DOMAIN_MAG)
         else:
@@ -769,7 +774,7 @@ class CurveDash:
                 dtype=float,
             )
         else:
-            flux_err_vals = np.zeros_like(flux_vals)
+            flux_err_vals = np.full_like(flux_vals, np.nan)
 
         df = self.lightcurve.drop(columns=['mag', 'mag_err'], errors='ignore')
         df['flux'] = flux_vals
@@ -826,7 +831,7 @@ class CurveDash:
                 photcal.flux_err_to_mag_err(flux_q, err_q).value, dtype=float
             )
         else:
-            mag_err_vals = np.zeros_like(mag_vals)
+            mag_err_vals = np.full_like(mag_vals, np.nan)
 
         df = self.lightcurve.drop(columns=['flux', 'flux_err'], errors='ignore')
         df['mag'] = mag_vals
