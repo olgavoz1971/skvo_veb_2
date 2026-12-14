@@ -104,8 +104,9 @@ def test_export_description_keeps_the_source_text_and_ends_with_the_note(volc):
     note = text[text.index("Processing note:"):]
     assert note.startswith("Processing note: this file holds one photometry series: column 'sap_flux'")
     assert "uncertainty from column 'sap_flux_err'" in note
-    assert "not included: pdcsap_flux, pdcsap_flux_err." in note
-    assert note.rstrip().endswith("pdcsap_flux_err.")
+    # sap_bkg (instr.background) is not a label: a declared UCD is never taken as one.
+    assert "not included: pdcsap_flux, pdcsap_flux_err, sap_bkg." in note
+    assert note.rstrip().endswith("sap_bkg.")
     assert "Processing note:" not in (kwargs.get("votable_description") or "")
 
 
