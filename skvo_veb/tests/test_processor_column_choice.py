@@ -70,7 +70,10 @@ def test_upload_plots_the_first_set_and_lists_the_choices(page):
     assert columns["photometry_options"] == ["g_mag", "bp_mag", "g_flux", "bp_flux"]
     assert columns["time_options"] == ["g_obs_time", "bp_obs_time"]
     assert columns["label_options"] == ["source_id", "transit_acq_flags", NO_LABEL_OPTION]
-    assert columns["error"] == "Error column: none paired with this photometry"
+    assert columns["error"].startswith(
+        "Error column: g_mag_error, calculated (the file has none). Uncertainty of g_mag, "
+        "derived by volightcurve from g_flux_error and g_flux"
+    )
     assert len(_curve(page).lightcurve) == N_ROWS
 
 

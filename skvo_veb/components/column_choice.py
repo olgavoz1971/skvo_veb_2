@@ -1,8 +1,8 @@
 """Shared column choice controls: photometry, time and label column of a lightcurve.
 
 Every lightcurve page offers the same three selects, filled from
-``lc_bridge.choose_columns``, plus a line naming the error column paired with the
-chosen photometry. Ids are prefixed so several pages can host the controls.
+``lc_bridge.choose_columns``, plus a line naming the error column of the chosen
+photometry: paired in the file, calculated by volightcurve, or none and why. Ids are prefixed so several pages can host the controls.
 Callbacks stay page-owned.
 """
 
@@ -11,7 +11,13 @@ from __future__ import annotations
 import dash_bootstrap_components as dbc
 from dash import html
 
-from skvo_veb.utils.lc_bridge import NO_LABEL, TIME_CHOSEN, ColumnChoice
+from skvo_veb.utils.lc_bridge import (
+    DERIVED_ERROR_LARGE_MAG,
+    NO_ERROR_PAIRED,
+    NO_LABEL,
+    TIME_CHOSEN,
+    ColumnChoice,
+)
 
 # Select value meaning "no label column" (an empty option value is avoided).
 NO_LABEL_OPTION = "__no_label__"
@@ -100,6 +106,9 @@ def column_choice_payload(choice: ColumnChoice) -> dict:
         "photometry_candidates": list(choice.photometry_candidates),
         "time_candidates": list(choice.time_candidates),
         "label_candidates": list(choice.label_candidates),
+        "error_derived": choice.error_derived,
+        "error_missing": choice.error_missing,
+        "error_large_rows": choice.error_large_rows,
     }
 
 
@@ -138,8 +147,7 @@ def column_choice_outputs(payload: dict | None) -> tuple:
     time_options = [{"label": name, "value": name} for name in payload["time_candidates"]]
     label_options = [{"label": name, "value": name} for name in payload["label_candidates"]]
     label_options.append({"label": "none", "value": NO_LABEL_OPTION})
-    error = payload.get("error")
-    error_text = f"Error column: {error}" if error else "Error column: none paired with this photometry"
+    error_text = error_line(payload)
     return (
         photometry_options(payload["photometry_candidates"]),
         payload["photometry"],
@@ -149,6 +157,35 @@ def column_choice_outputs(payload: dict | None) -> tuple:
         label_select_value(payload.get("label")),
         error_text,
     )
+
+
+def error_line(payload: dict) -> str:
+    """Says which error column the chosen photometry has, and how it was obtained.
+
+    Args:
+        payload (dict): ``column_choice_payload`` data.
+
+    Returns:
+        str: ``Error column: ...``: the paired column; a calculated column with the
+        first sentence of its description and the rows where it is large; or none,
+        with the reason.
+    """
+    error = payload.get("error")
+    if not error:
+        return f"Error column: none. {payload.get('error_missing') or NO_ERROR_PAIRED}"
+    derived = payload.get("error_derived")
+    if not derived:
+        return f"Error column: {error}"
+    first_sentence = derived.split(". ")[0].rstrip(".") + "."
+    text = f"Error column: {error}, calculated (the file has none). {first_sentence}"
+    large = int(payload.get("error_large_rows") or 0)
+    if large:
+        text += (
+            f" {large} {'rows have' if large != 1 else 'row has'} an error above "
+            f"{DERIVED_ERROR_LARGE_MAG:g} mag (signal-to-noise below about 5), where the "
+            "first-order value means little."
+        )
+    return text
 
 
 def column_request(changed: str, photometry, time, label, stored: dict) -> tuple | None:

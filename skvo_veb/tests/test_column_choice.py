@@ -103,7 +103,9 @@ def test_defaults_take_the_first_set():
     choice = choose_columns(_read(_two_band_votable()))
     assert choice.photometry == "g_mag"
     assert (choice.time, choice.time_reason) == ("g_obs_time", TIME_LINKED)
-    assert choice.error is None  # the file has no magnitude errors; flux errors are not borrowed
+    # No magnitude error in the file: volightcurve calculates one from G's own flux and
+    # flux error (test_derived_error.py); another column's errors are never borrowed.
+    assert choice.error == "g_mag_error" and choice.error_derived
     assert choice.label == "source_id"
     assert choice.label_candidates == ["source_id", "transit_acq_flags"]
     assert choice.time_candidates == ["g_obs_time", "bp_obs_time"]

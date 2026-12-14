@@ -51,7 +51,7 @@ def test_upload_packs_the_first_set_with_the_label_as_flag(page):
     assert result[-6] == "g_mag" and result[-4] == "g_obs_time" and result[-2] == "source_id"
     packet = _packet(page)
     assert packet["schema"] == {
-        "time": "g_obs_time", "value": "g_mag", "error": None, "flag": "source_id",
+        "time": "g_obs_time", "value": "g_mag", "error": "g_mag_error", "flag": "source_id",
     }
     assert len(packet["data"]) == N_ROWS
 

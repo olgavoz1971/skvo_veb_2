@@ -1583,6 +1583,13 @@ class ColumnChoice:
         time_candidates (list of str): Every time column.
         label_candidates (list of str): ``VOLightCurve.list_label_candidates``;
             the first is the default label.
+        error_derived (str or None): When ``error`` was calculated by
+            ``VOLightCurve.derive_mag_error`` (the file has no paired magnitude
+            error), that column's description: how it was derived. ``None`` when
+            ``error`` is a column of the file, or there is no error.
+        error_missing (str or None): Why there is no error column, when there is none.
+        error_large_rows (int): Rows with photometry whose calculated error exceeds
+            ``DERIVED_ERROR_LARGE_MAG`` (0 when the error was not calculated).
     """
 
     photometry: str
@@ -1593,6 +1600,59 @@ class ColumnChoice:
     photometry_candidates: list = field(default_factory=list)
     time_candidates: list = field(default_factory=list)
     label_candidates: list = field(default_factory=list)
+    error_derived: str | None = None
+    error_missing: str | None = None
+    error_large_rows: int = 0
+
+
+# A calculated magnitude error above this (signal-to-noise below about 5) is reported:
+# there the first-order formula means little (see ``VOLightCurve.derive_mag_error``).
+DERIVED_ERROR_LARGE_MAG = 0.2
+
+NO_ERROR_PAIRED = "No error column is paired with this photometry."
+
+
+def _derive_error_column(volc: VOLightCurve, photometry: str) -> tuple[str | None, str | None, str | None, int]:
+    """Calculates the error of a magnitude column that has none, through volightcurve.
+
+    The calculation is ``VOLightCurve.derive_mag_error``: the host does no photometric
+    arithmetic. The new column is appended to ``volc.table`` (the host's own freshly
+    read copy), so later steps read it like a column of the file. A column of that
+    name already in the file is never overwritten.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container (changed in place on success).
+        photometry (str): Chosen photometry column, which has no paired error column.
+
+    Returns:
+        tuple: ``(error, description, missing, large_rows)``: the new column name and
+        its description, or ``None`` for both and the reason in ``missing``; and the
+        number of rows with photometry whose error exceeds ``DERIVED_ERROR_LARGE_MAG``.
+    """
+    if not is_mag_column(volc.table, photometry):
+        return None, None, NO_ERROR_PAIRED, 0
+    try:
+        column = volc.derive_mag_error(photometry)
+    except (ValueError, NotImplementedError) as exc:
+        return None, None, f"{NO_ERROR_PAIRED} It cannot be calculated: {exc}", 0
+    if column.name in volc.table.colnames:
+        return None, None, (
+            f"{NO_ERROR_PAIRED} A column {column.name!r} exists but is not paired with "
+            f"{photometry!r}, so the calculated error is not used."
+        ), 0
+    volc.table.add_column(column)
+    values = np.asarray(column, dtype=float)
+    has_phot = ~_empty_cell_mask(volc.table[photometry])
+    with np.errstate(invalid="ignore"):
+        large = int((has_phot & np.isfinite(values) & (values > DERIVED_ERROR_LARGE_MAG)).sum())
+    logger.info("Calculated %s for %s with volightcurve.", column.name, photometry)
+    return column.name, column.description, None, large
+
+
+def _empty_cell_mask(column) -> np.ndarray:
+    """Boolean mask of empty cells of a column (all false when none is empty)."""
+    empty = _empty_cells(column)
+    return np.zeros(len(column), dtype=bool) if empty is None else empty
 
 
 def _time_candidates(volc: VOLightCurve) -> list[str]:
@@ -1645,7 +1705,11 @@ def choose_columns(
     * photometry: the first magnitude column with a finite value, else the first
       flux column (``_resolve_photometry_column``);
     * error: always the column paired with the photometry (``paired_error_column``);
-      another column's errors are never borrowed;
+      another column's errors are never borrowed. A magnitude without one gets its
+      error calculated by ``VOLightCurve.derive_mag_error`` when its calibration
+      group allows it; the new column is appended to ``volc.table`` and
+      ``error_derived`` says how it was derived, else ``error_missing`` says why
+      there is none;
     * time: the time column in the photometry column's PHOTCAL group; else the only
       time column; else the first of several, with ``time_reason`` saying so;
     * label: the first of ``VOLightCurve.list_label_candidates``. ``NO_LABEL`` asks
@@ -1706,6 +1770,12 @@ def choose_columns(
             f"{label!r} is not a label column of this lightcurve; available: {label_candidates}."
         )
 
+    error_derived, error_missing, error_large_rows = None, None, 0
+    if error is None:
+        error, error_derived, error_missing, error_large_rows = _derive_error_column(
+            volc, photometry
+        )
+
     return ColumnChoice(
         photometry=photometry,
         error=error,
@@ -1715,6 +1785,9 @@ def choose_columns(
         photometry_candidates=photometry_candidates,
         time_candidates=time_candidates,
         label_candidates=label_candidates,
+        error_derived=error_derived,
+        error_missing=error_missing,
+        error_large_rows=error_large_rows,
     )
 
 
@@ -1850,6 +1923,7 @@ def _photometry_source_meta(
     err_col: str | None,
     *,
     kept: list[str | None],
+    error_derived: str | None = None,
 ) -> dict:
     """Records which source column became the plotted photometry series.
 
@@ -1862,10 +1936,13 @@ def _photometry_source_meta(
         phot_col (str): Source photometry column that was used.
         err_col (str, optional): Source error column that was used.
         kept (list[str | None]): Source columns carried into ``CurveDash``.
+        error_derived (str, optional): Description of ``err_col`` when volightcurve
+            calculated it (``ColumnChoice.error_derived``).
 
     Returns:
         dict: JSON-serialisable record with ``column``, ``unit``, ``filter``,
-        ``error_column`` and ``omitted_columns``.
+        ``error_column``, ``error_derived`` (empty when the error is a column of the
+        file) and ``omitted_columns``.
     """
     unit = volc.table[phot_col].unit
     photdms = getattr(volc, "photdms", None) or {}
@@ -1876,6 +1953,7 @@ def _photometry_source_meta(
         "unit": str(unit) if unit is not None else "",
         "filter": (photdm.filter_name or "") if photdm is not None else "",
         "error_column": str(err_col) if err_col else "",
+        "error_derived": str(error_derived) if error_derived else "",
         "omitted_columns": [c for c in volc.table.colnames if c not in kept_set],
     }
 
@@ -1906,7 +1984,12 @@ def photometry_source_description(meta: dict, original: str | None) -> str | Non
     if details:
         note += f" ({', '.join(details)})"
     note += " of the source product"
-    if source.get("error_column"):
+    if source.get("error_column") and source.get("error_derived"):
+        note += (
+            f", with its uncertainty '{source['error_column']}' calculated by volightcurve "
+            "(not a column of the source product; its description says how)"
+        )
+    elif source.get("error_column"):
         note += f", with its uncertainty from column '{source['error_column']}'"
     note += "."
     omitted = source.get("omitted_columns") or []
@@ -1962,6 +2045,7 @@ def volc_to_curvedash(
         return _volc_to_curvedash_with(
             volc, filename, choice.time, choice.photometry, choice.error,
             choice.label, use_sector_label=not choice.label_candidates,
+            error_derived=choice.error_derived,
         )
     time_cols = get_time_colnames(volc)
     if not time_cols:
@@ -2009,6 +2093,7 @@ def _volc_to_curvedash_with(
     label_col: str | None,
     *,
     use_sector_label: bool,
+    error_derived: str | None = None,
 ):
     """Builds the ``CurveDash`` from the columns ``volc_to_curvedash`` settled on.
 
@@ -2021,6 +2106,8 @@ def _volc_to_curvedash_with(
         label_col (str or None): Label column, or ``None``.
         use_sector_label (bool): Without a label column, label every row with the
             single TESS sector in the table metadata, if there is one.
+        error_derived (str, optional): Description of ``err_col`` when volightcurve
+            calculated it; kept in the photometry-source record for export.
 
     Returns:
         CurveDash: The populated CurveDash instance.
@@ -2119,6 +2206,7 @@ def _volc_to_curvedash_with(
         phot_col,
         err_col,
         kept=[time_col, phot_col, err_col, label_col],
+        error_derived=error_derived,
     )
     for key in ("facility_name", "instrument_name", "lookup_name", "ztf_oid", "user_search_target"):
         if key in meta:
@@ -2237,6 +2325,21 @@ def _has_uncertainty(phot_err, keep: np.ndarray) -> bool:
     return bool(np.isfinite(values).any())
 
 
+def _describe_derived_error(column, lcd) -> None:
+    """Gives an exported error column the description of a calculated error.
+
+    Only while the lightcurve is still in magnitudes, the domain the error was
+    calculated in; after a conversion to flux the values are no longer that column.
+
+    Args:
+        column (astropy.table.Column): Exported error column (changed in place).
+        lcd (CurveDash): The exported lightcurve.
+    """
+    source = (lcd.metadata or {}).get(METADATA_KEY_PHOTOMETRY_SOURCE) or {}
+    if source.get("error_derived") and lcd.active_domain == DOMAIN_MAG:
+        column.description = source["error_derived"]
+
+
 def curvedash_to_table(lcd) -> Table:
     """Extracts a standards-oriented Astropy Table from a CurveDash instance.
 
@@ -2268,6 +2371,7 @@ def curvedash_to_table(lcd) -> Table:
     t_out['phot'] = lcd.phot.values[keep]
     if _has_uncertainty(lcd.phot_err, keep):
         t_out['flux_error'] = lcd.phot_err.values[keep]
+        _describe_derived_error(t_out['flux_error'], lcd)
 
     if lcd.label is not None and "label" in lcd.lightcurve.columns:
         _append_export_label_column(t_out, lcd, lcd.lightcurve["label"].values[keep])
@@ -2389,6 +2493,7 @@ def curvedash_to_tabular_table(lcd) -> Table:
     tab[phot_name] = lcd.phot.values[keep]
     if _has_uncertainty(lcd.phot_err, keep):
         tab[err_name] = lcd.phot_err.values[keep]
+        _describe_derived_error(tab[err_name], lcd)
 
     phot_unit = lcd.phot_unit
     if phot_unit or is_mag:
