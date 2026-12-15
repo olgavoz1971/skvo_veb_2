@@ -39,7 +39,7 @@ def test_registered_provider_search_radius_caps():
     expected = {
         "gaia_dr3_aip": 1.0,
         "gaia_dr3_ari": 1.0,
-        "asassn": 10.0,
+        "asassn": 60.0 / 3600.0,
         "gaia_dr3_veb": 10.0,
         "upjs_ts": 30.0,
         "personal_ts": 30.0,

@@ -101,11 +101,11 @@ def test_panstarrs1_dr2_catalog_columns():
 
 
 def test_asassn_catalog_columns():
-    """ASAS-SN discovery omits time, type, and N columns."""
+    """ASAS-SN discovery shows N and omits the time and type columns."""
     fields = _fields(catalog_column_defs_for_mission("asassn"))
     assert "t_min" not in fields
     assert "object_class" not in fields
-    assert "n_points" not in fields
+    assert "n_points" in fields
 
 
 def test_gaia_veb_catalog_columns():
