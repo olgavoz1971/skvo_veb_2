@@ -98,7 +98,7 @@ def test_switch_keeps_period_and_takes_the_band_time(page):
     stored = _load(page)
     page.trigger(page._COLUMN_IDS["photometry"])
     _rev, updated, *_ = page.change_lc_discovery_columns(
-        "bp_flux", "g_obs_time", "source_id", stored, TAB
+        "bp_flux", "g_obs_time", "source_id", None, stored, TAB
     )
     assert updated["choice"]["time"] == "bp_obs_time"
     assert updated["choice"]["error"] == "bp_flux_error"
@@ -111,7 +111,7 @@ def test_no_label(page):
     stored = _load(page)
     page.trigger(page._COLUMN_IDS["label"])
     _rev, updated, *_ = page.change_lc_discovery_columns(
-        "g_mag", "g_obs_time", NO_LABEL_OPTION, stored, TAB
+        "g_mag", "g_obs_time", NO_LABEL_OPTION, None, stored, TAB
     )
     assert updated["choice"]["label"] is None
     assert "label_column_name" not in _curve(page).metadata
@@ -121,13 +121,13 @@ def test_selects_showing_the_current_choice_do_nothing(page):
     stored = _load(page)
     page.trigger(page._COLUMN_IDS["photometry"])
     with pytest.raises(PreventUpdate):
-        page.change_lc_discovery_columns("g_mag", "g_obs_time", "source_id", stored, TAB)
+        page.change_lc_discovery_columns("g_mag", "g_obs_time", "source_id", None, stored, TAB)
 
 
 def test_failed_switch_puts_the_selects_back(page):
     stored = _load(page)
     page.trigger(page._COLUMN_IDS["photometry"])
-    page.change_lc_discovery_columns("source_id", "g_obs_time", "source_id", stored, TAB)
+    page.change_lc_discovery_columns("source_id", "g_obs_time", "source_id", None, stored, TAB)
     assert "Could not use these columns" in str(page.props["lc_discovery_plot_alert"])
     assert page.props[page._COLUMN_IDS["photometry"]] == {"value": "g_mag"}
     assert len(_curve(page).lightcurve) == N_ROWS

@@ -130,13 +130,15 @@ def test_flux_without_error_is_not_calculated():
     volc.table.remove_column("g_flux_error")
     choice = choose_columns(volc, photometry="g_flux")
     assert choice.error is None and choice.error_derived is None
-    assert choice.error_missing == NO_ERROR_PAIRED
+    assert choice.error_missing == f"{NO_ERROR_PAIRED} The table has no flux error column."
 
 
 def test_no_calibration_group_says_why():
     choice = choose_columns(_read(_votable(group=False)))
     assert choice.error is None
-    assert choice.error_missing.startswith(f"{NO_ERROR_PAIRED} It cannot be calculated:")
+    assert choice.error_missing.startswith(
+        f"{NO_ERROR_PAIRED} The table has no magnitude error column. It cannot be calculated:"
+    )
     assert "no calibration group" in choice.error_missing
 
 
@@ -163,7 +165,7 @@ def test_large_errors_are_counted_and_reported():
     ("kwargs", "expected"),
     [
         ({"mag_error": True}, "Error column: g_mag_err"),
-        ({"group": False}, f"Error column: none. {NO_ERROR_PAIRED} It cannot be calculated:"),
+        ({"group": False}, f"Error column: none. {NO_ERROR_PAIRED} The table has no magnitude error column."),
     ],
 )
 def test_error_line_for_a_paired_or_a_missing_error(kwargs, expected):

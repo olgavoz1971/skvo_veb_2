@@ -2170,6 +2170,7 @@ def _column_choice_alert(lcd: CurveDash, choice):
     Output(_COLUMN_IDS['label'], 'options'),
     Output(_COLUMN_IDS['label'], 'value'),
     Output(_COLUMN_IDS['error'], 'children'),
+    Output(_COLUMN_IDS['accept_error'], 'style'),
     Output('lc_discovery_photometry_block', 'style'),
     Input('store_lc_discovery_photometry_choice', 'data'),
     State('store_lc_discovery_user_tab_id', 'data'),
@@ -2185,8 +2186,8 @@ def show_lc_discovery_column_choice(stored, user_tab_id):
         user_tab_id (str, optional): Session cache key.
 
     Returns:
-        tuple: Column select options and values, the error-column text, and the
-        block style.
+        tuple: Column select options and values, the error-column text, the style of
+        the accept button, and the block style.
     """
     hidden = {'display': 'none'}
     if not stored or not stored.get('choice') or not user_tab_id:
@@ -2205,11 +2206,12 @@ def show_lc_discovery_column_choice(stored, user_tab_id):
     Input(_COLUMN_IDS['photometry'], 'value'),
     Input(_COLUMN_IDS['time'], 'value'),
     Input(_COLUMN_IDS['label'], 'value'),
+    Input(_COLUMN_IDS['accept_error'], 'n_clicks'),
     State('store_lc_discovery_photometry_choice', 'data'),
     State('store_lc_discovery_user_tab_id', 'data'),
     prevent_initial_call=True,
 )
-def change_lc_discovery_columns(photometry, time, label, stored, user_tab_id):
+def change_lc_discovery_columns(photometry, time, label, _accept_clicks, stored, user_tab_id):
     """Rebuilds the working curve on the columns chosen by the user.
 
     The cached VOTable is parsed again and ``CurveDash`` is rebuilt on the new
@@ -2220,6 +2222,8 @@ def change_lc_discovery_columns(photometry, time, label, stored, user_tab_id):
         photometry (str, optional): Photometry select value.
         time (str, optional): Time select value.
         label (str, optional): Label select value.
+        _accept_clicks (int, optional): Clicks on the button that accepts the suggested
+            error column (trigger only).
         stored (dict, optional): ``store_lc_discovery_photometry_choice`` data
             (``catalog_row`` and ``choice``).
         user_tab_id (str, optional): Session cache key.
@@ -2253,6 +2257,7 @@ def change_lc_discovery_columns(photometry, time, label, stored, user_tab_id):
             photometry=request[0],
             time=request[1],
             label=request[2],
+            error=request[3],
         )
         lcd.period = previous.period
         lcd.period_unit = previous.period_unit

@@ -43,7 +43,7 @@ def page(tmp_path, monkeypatch):
 
 def _columns(result) -> dict:
     """Picks the column controls out of the upload callback result."""
-    phot_opts, phot, time_opts, time, label_opts, label, error = result[-7:]
+    phot_opts, phot, time_opts, time, label_opts, label, error, _button = result[-8:]
     return {
         "photometry": phot, "time": time, "label": label, "error": error,
         "photometry_options": [o["value"] for o in phot_opts],
@@ -55,7 +55,7 @@ def _columns(result) -> dict:
 def _upload(page):
     page.trigger(UPLOAD_ID)
     contents = "data:application/xml;base64," + base64.b64encode(_two_band_votable()).decode()
-    return page.upload_lightcurve(contents, None, None, None, "gaia_two_band.vot", TAB)
+    return page.upload_lightcurve(contents, None, None, None, None, "gaia_two_band.vot", TAB)
 
 
 def _curve(page) -> CurveDash:
@@ -80,7 +80,7 @@ def test_upload_plots_the_first_set_and_lists_the_choices(page):
 def test_switching_band_reads_the_stored_file_with_its_own_time(page):
     _upload(page)
     page.trigger(page._COLUMN_IDS["photometry"])
-    result = page.upload_lightcurve(None, "bp_flux", "g_obs_time", "source_id", None, TAB)
+    result = page.upload_lightcurve(None, "bp_flux", "g_obs_time", "source_id", None, None, TAB)
     columns = _columns(result)
     assert (columns["photometry"], columns["time"]) == ("bp_flux", "bp_obs_time")
     assert columns["error"] == "Error column: bp_flux_error"
@@ -92,7 +92,7 @@ def test_switching_band_reads_the_stored_file_with_its_own_time(page):
 def test_no_label(page):
     _upload(page)
     page.trigger(page._COLUMN_IDS["label"])
-    result = page.upload_lightcurve(None, "g_mag", "g_obs_time", NO_LABEL_OPTION, None, TAB)
+    result = page.upload_lightcurve(None, "g_mag", "g_obs_time", NO_LABEL_OPTION, None, None, TAB)
     assert _columns(result)["label"] == NO_LABEL_OPTION
     assert "label_column_name" not in _curve(page).metadata
 
@@ -102,7 +102,7 @@ def test_selects_showing_the_current_choice_do_nothing(page):
     _upload(page)
     page.trigger(page._COLUMN_IDS["photometry"])
     with pytest.raises(PreventUpdate):
-        page.upload_lightcurve(None, "g_mag", "g_obs_time", "source_id", None, TAB)
+        page.upload_lightcurve(None, "g_mag", "g_obs_time", "source_id", None, None, TAB)
 
 
 def test_restore_refills_the_selects(page):
@@ -114,7 +114,7 @@ def test_restore_refills_the_selects(page):
 def test_failed_switch_keeps_the_curve_and_puts_the_selects_back(page):
     _upload(page)
     page.trigger(page._COLUMN_IDS["photometry"])
-    result = page.upload_lightcurve(None, "source_id", "g_obs_time", "source_id", None, TAB)
+    result = page.upload_lightcurve(None, "source_id", "g_obs_time", "source_id", None, None, TAB)
     assert "Could not use these columns" in str(result[5])
     assert _columns(result)["photometry"] == "g_mag"
     assert len(_curve(page).lightcurve) == N_ROWS

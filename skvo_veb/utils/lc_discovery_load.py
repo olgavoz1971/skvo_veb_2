@@ -216,6 +216,7 @@ def curvedash_with_choice(
     photometry: str | None = None,
     time: str | None = None,
     label: str | None = None,
+    error: str | None = None,
 ) -> tuple[CurveDash, ColumnChoice]:
     """Fetches one catalogue row and builds ``CurveDash`` on the chosen columns.
 
@@ -230,6 +231,7 @@ def curvedash_with_choice(
         photometry (str, optional): Photometry column picked by the user.
         time (str, optional): Time column picked by the user.
         label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+        error (str, optional): Suggested error column accepted by the user.
 
     Returns:
         tuple: ``(lcd, choice)``: the lightcurve and the ``ColumnChoice`` used.
@@ -247,7 +249,7 @@ def curvedash_with_choice(
         force_refresh=force_refresh,
     )
     try:
-        choice = choose_columns(volc, photometry=photometry, time=time, label=label)
+        choice = choose_columns(volc, photometry=photometry, time=time, label=label, error=error)
     except ValueError as exc:
         raise PipeException(str(exc)) from exc
     drop_rows_empty_in_choice(volc, choice)

@@ -40,18 +40,22 @@ from skvo_veb.utils.lc_config import (
 from skvo_veb.utils.lc_readiness import readiness_report
 from skvo_veb.utils.my_tools import PipeException, sanitize_filename
 from volightcurve import (
+    ColumnLink,
     PhotCal,
     VOLightCurve,
     assign_photometry_column_semantics,
     get_time_colnames,
     get_flux_colnames,
     get_mag_colnames,
-    get_error_colnames,
     get_label_colnames,
     DEFAULT_LABEL_UCD,
     is_mag_column,
+    suggested_error_pairs,
     write_vo_lightcurve,
 )
+from volightcurve.column_links import AMBIGUOUS as LINK_AMBIGUOUS
+from volightcurve.column_links import NONE as LINK_NONE
+from volightcurve.column_links import SAME_GROUP as LINK_SAME_GROUP
 from volightcurve.io import (
     assemble_volightcurve,
     read_lightcurve,
@@ -308,6 +312,7 @@ def ingest_lightcurve_with_choice(
     photometry: str | None = None,
     time: str | None = None,
     label: str | None = None,
+    error: str | None = None,
 ):
     """Ingests an uploaded lightcurve on the chosen columns (``choose_columns``).
 
@@ -320,6 +325,7 @@ def ingest_lightcurve_with_choice(
         photometry (str, optional): Photometry column picked by the user.
         time (str, optional): Time column picked by the user.
         label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+        error (str, optional): Suggested error column accepted by the user.
 
     Returns:
         tuple: ``(CurveDash, ColumnChoice)``.
@@ -330,7 +336,7 @@ def ingest_lightcurve_with_choice(
     """
     volc = ingest_volightcurve_file(file_source, filename)
     try:
-        choice = choose_columns(volc, photometry=photometry, time=time, label=label)
+        choice = choose_columns(volc, photometry=photometry, time=time, label=label, error=error)
     except ValueError as exc:
         raise PipeException(str(exc)) from exc
     drop_rows_empty_in_choice(volc, choice)
@@ -339,22 +345,29 @@ def ingest_lightcurve_with_choice(
 
 
 def column_choice_message(choice: "ColumnChoice") -> str | None:
-    """Says which time column was used when the file does not settle it.
+    """Says what the file leaves open about the columns: the error and the time.
 
     Args:
         choice (ColumnChoice): Result of ``choose_columns``.
 
     Returns:
-        str or None: One sentence, or ``None`` when the time column was linked to
-            the photometry, the only one, or picked by the user.
+        str or None: A sentence about an error column that is only suggested, and one
+            about a time column taken as the first of several; ``None`` when the file
+            settles both or the user picked them.
     """
-    if choice.time_reason != TIME_FIRST_OF_SEVERAL:
-        return None
-    return (
-        f"The file has {len(choice.time_candidates)} time columns and does not link "
-        f"any of them to {choice.photometry!r}; {choice.time!r} is used. "
-        "Change it under Columns."
-    )
+    parts = []
+    if choice.error_suggested:
+        parts.append(
+            f"{choice.photometry!r} is shown without errors: the file does not say which "
+            f"error column belongs to it. {choice.error_suggested!r} is suggested from the "
+            "column names. Accept it under Columns."
+        )
+    if choice.time_reason == TIME_FIRST_OF_SEVERAL:
+        parts.append(
+            f"{choice.time_problem or 'The time column is not clear.'} "
+            f"{choice.time!r} is used. Change it under Columns."
+        )
+    return " ".join(parts) or None
 
 
 # We need this to tame our float types zoo
@@ -1471,7 +1484,7 @@ def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
             if not _column_has_finite_value(volc, name):
                 continue
             unit = volc.table[name].unit
-            photdm = photdms.get(str(name).strip().lower())
+            photdm = photdms.get(name)
             candidates.append(
                 {
                     "column": name,
@@ -1484,75 +1497,23 @@ def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
     return candidates
 
 
-def paired_error_column(volc: VOLightCurve, primary_col: str) -> str | None:
-    """Finds the uncertainty column that belongs to a chosen photometry column.
+def _error_link(volc: VOLightCurve, photometry: str) -> ColumnLink:
+    """Asks volightcurve for the error column of a photometry column.
 
-    Providers give a photometry column and its error column the same
-    ``photcal`` GROUP reference, so the pair is the error column (same domain)
-    whose ``PhotDM`` is the same object as the photometry column's. This is not
-    an IVOA rule. When the lightcurve has no such reference, the pairing is
-    accepted only if it is unambiguous: one candidate column and one error
-    column in that domain. One legacy layout is also accepted: older Skvo
-    exports pair ``phot`` with ``flux_error`` when that is the file's only error
-    column. Otherwise no error column is returned; another column's errors are
-    never borrowed.
+    The rules are volightcurve's (``docs/conventions.md`` there); nothing is paired here.
 
     Args:
         volc (VOLightCurve): Parsed lightcurve container.
-        primary_col (str): Chosen photometry column name.
+        photometry (str): Photometry column.
 
     Returns:
-        str or None: Error column name, or ``None`` when there is none.
-
-    Raises:
-        ValueError: If several error columns share the photometry column's
-            ``photcal`` reference.
+        ColumnLink: The error column, or why none is known. A column without a flux or
+        magnitude UCD has none.
     """
-    is_mag = is_mag_column(volc.table, primary_col)
-    error_cols = volc.get_mag_error_colnames() if is_mag else volc.get_flux_error_colnames()
-    photdms = getattr(volc, "photdms", None) or {}
-    photdm = photdms.get(str(primary_col).strip().lower())
-    if photdm is not None:
-        shared = [c for c in error_cols if photdms.get(str(c).strip().lower()) is photdm]
-        if len(shared) == 1:
-            return shared[0]
-        if len(shared) > 1:
-            raise ValueError(
-                f"Several error columns share the calibration of {primary_col!r}: {shared}."
-            )
-    mag_cols, flux_cols = _photometry_columns_by_domain(volc)
-    domain_cols = mag_cols if is_mag else flux_cols
-    if len(domain_cols) == 1 and len(error_cols) == 1:
-        return error_cols[0]
-    if _is_legacy_phot_flux_error_pair(volc, primary_col):
-        return LEGACY_PHOT_ERROR_COLUMN
-    return None
-
-
-# Older Skvo exports (``# jd phot flux_error label``) wrote the magnitude error of
-# ``phot`` under the name ``flux_error``; ingest then reads it as a flux error.
-LEGACY_PHOT_COLUMN = "phot"
-LEGACY_PHOT_ERROR_COLUMN = "flux_error"
-
-
-def _is_legacy_phot_flux_error_pair(volc: VOLightCurve, primary_col: str) -> bool:
-    """True for the legacy Skvo layout: ``phot`` with ``flux_error`` as its only error.
-
-    The pairing holds only when the photometry column is named ``phot``, a column
-    named ``flux_error`` exists, and the file has no other error column.
-
-    Args:
-        volc (VOLightCurve): Parsed lightcurve container.
-        primary_col (str): Chosen photometry column name.
-
-    Returns:
-        bool: True when ``flux_error`` is the error column of ``phot``.
-    """
-    if primary_col != LEGACY_PHOT_COLUMN:
-        return False
-    if LEGACY_PHOT_ERROR_COLUMN not in volc.table.colnames:
-        return False
-    return set(get_error_colnames(volc.table)) <= {LEGACY_PHOT_ERROR_COLUMN}
+    try:
+        return volc.error_link(photometry)
+    except ValueError as exc:
+        return ColumnLink(None, LINK_NONE, str(exc))
 
 
 # Label choice meaning "no label column" (the default label is chosen with ``None``).
@@ -1562,7 +1523,7 @@ NO_LABEL = ""
 TIME_CHOSEN = "chosen"  # the user picked it
 TIME_LINKED = "linked"  # it is in the photometry column's own PHOTCAL group
 TIME_ONLY = "only"  # the file has one time column
-TIME_FIRST_OF_SEVERAL = "first_of_several"  # several, none linked: the first is used
+TIME_FIRST_OF_SEVERAL = "first_of_several"  # several, the file does not say which: the first is used
 
 # Time column names accepted when no column has a ``time.epoch`` UCD.
 _FALLBACK_TIME_NAMES = ("obs_time", "time", "jd", "mjd")
@@ -1574,7 +1535,8 @@ class ColumnChoice:
 
     Attributes:
         photometry (str): Plotted magnitude or flux column.
-        error (str or None): Its uncertainty column (``paired_error_column``).
+        error (str or None): Its uncertainty column (``VOLightCurve.error_link``), or the
+            suggested one that the user accepted.
         time (str): Observation time column.
         time_reason (str): ``TIME_CHOSEN``, ``TIME_LINKED``, ``TIME_ONLY`` or
             ``TIME_FIRST_OF_SEVERAL`` (the page must say which column it used).
@@ -1588,6 +1550,12 @@ class ColumnChoice:
             error), that column's description: how it was derived. ``None`` when
             ``error`` is a column of the file, or there is no error.
         error_missing (str or None): Why there is no error column, when there is none.
+        error_suggested (str or None): Error column suggested from its name by
+            ``volightcurve.suggested_error_pairs`` when the file does not say which error
+            belongs to the photometry. Not used until the user accepts it.
+        error_accepted (bool): ``error`` is such a suggestion, accepted by the user.
+        time_problem (str or None): Why the time column is not settled by the file, when
+            ``time_reason`` is ``TIME_FIRST_OF_SEVERAL``.
         error_large_rows (int): Rows with photometry whose calculated error exceeds
             ``DERIVED_ERROR_LARGE_MAG`` (0 when the error was not calculated).
     """
@@ -1603,6 +1571,9 @@ class ColumnChoice:
     error_derived: str | None = None
     error_missing: str | None = None
     error_large_rows: int = 0
+    error_suggested: str | None = None
+    error_accepted: bool = False
+    time_problem: str | None = None
 
 
 # A calculated magnitude error above this (signal-to-noise below about 5) is reported:
@@ -1612,7 +1583,9 @@ DERIVED_ERROR_LARGE_MAG = 0.2
 NO_ERROR_PAIRED = "No error column is paired with this photometry."
 
 
-def _derive_error_column(volc: VOLightCurve, photometry: str) -> tuple[str | None, str | None, str | None, int]:
+def _derive_error_column(
+    volc: VOLightCurve, photometry: str, link: ColumnLink
+) -> tuple[str | None, str | None, str | None, int]:
     """Calculates the error of a magnitude column that has none, through volightcurve.
 
     The calculation is ``VOLightCurve.derive_mag_error``: the host does no photometric
@@ -1623,18 +1596,21 @@ def _derive_error_column(volc: VOLightCurve, photometry: str) -> tuple[str | Non
     Args:
         volc (VOLightCurve): Parsed lightcurve container (changed in place on success).
         photometry (str): Chosen photometry column, which has no paired error column.
+        link (ColumnLink): Why it has none. When the file has errors but does not say which
+            one it is, nothing is calculated.
 
     Returns:
         tuple: ``(error, description, missing, large_rows)``: the new column name and
         its description, or ``None`` for both and the reason in ``missing``; and the
         number of rows with photometry whose error exceeds ``DERIVED_ERROR_LARGE_MAG``.
     """
-    if not is_mag_column(volc.table, photometry):
-        return None, None, NO_ERROR_PAIRED, 0
+    no_error = f"{NO_ERROR_PAIRED} {link.reason}"
+    if link.how == LINK_AMBIGUOUS or not is_mag_column(volc.table, photometry):
+        return None, None, no_error, 0
     try:
         column = volc.derive_mag_error(photometry)
     except (ValueError, NotImplementedError) as exc:
-        return None, None, f"{NO_ERROR_PAIRED} It cannot be calculated: {exc}", 0
+        return None, None, f"{no_error} It cannot be calculated: {exc}", 0
     if column.name in volc.table.colnames:
         return None, None, (
             f"{NO_ERROR_PAIRED} A column {column.name!r} exists but is not paired with "
@@ -1670,33 +1646,12 @@ def _time_candidates(volc: VOLightCurve) -> list[str]:
     return [name for name in _FALLBACK_TIME_NAMES if name in volc.table.colnames][:1]
 
 
-def _linked_time_columns(volc: VOLightCurve, photometry: str, time_cols: list[str]) -> list[str]:
-    """Lists the time columns in the same PHOTCAL group as a photometry column.
-
-    Gaia DR4 epoch photometry puts ``bp_obs_time`` in the group of ``bp_mag`` and
-    ``bp_flux``, so the reader gives them the same ``PhotDM`` object. As with
-    ``paired_error_column``, this is the provider's grouping, not an IVOA rule.
-
-    Args:
-        volc (VOLightCurve): Parsed lightcurve container.
-        photometry (str): Chosen photometry column.
-        time_cols (list of str): Time column names.
-
-    Returns:
-        list of str: Linked time columns in table order.
-    """
-    photdms = getattr(volc, "photdms", None) or {}
-    photdm = photdms.get(str(photometry).strip().lower())
-    if photdm is None:
-        return []
-    return [name for name in time_cols if photdms.get(str(name).strip().lower()) is photdm]
-
-
 def choose_columns(
     volc: VOLightCurve,
     photometry: str | None = None,
     time: str | None = None,
     label: str | None = None,
+    error: str | None = None,
 ) -> ColumnChoice:
     """Chooses the time, photometry, error and label columns, the same way on every page.
 
@@ -1704,14 +1659,17 @@ def choose_columns(
 
     * photometry: the first magnitude column with a finite value, else the first
       flux column (``_resolve_photometry_column``);
-    * error: always the column paired with the photometry (``paired_error_column``);
-      another column's errors are never borrowed. A magnitude without one gets its
+    * error: the column volightcurve links to the photometry (``error_link``);
+      another column's errors are never borrowed. When the file does not say which error
+      it is, there is none; ``error_missing`` says why and ``error_suggested`` may name one
+      for the user to accept. A magnitude without one gets its
       error calculated by ``VOLightCurve.derive_mag_error`` when its calibration
       group allows it; the new column is appended to ``volc.table`` and
       ``error_derived`` says how it was derived, else ``error_missing`` says why
       there is none;
-    * time: the time column in the photometry column's PHOTCAL group; else the only
-      time column; else the first of several, with ``time_reason`` saying so;
+    * time: the column volightcurve links to the photometry (``time_link``: the one in
+      its photcal group, else the only one); else the first of several, with
+      ``time_reason`` and ``time_problem`` saying so;
     * label: the first of ``VOLightCurve.list_label_candidates``. ``NO_LABEL`` asks
       for no label.
 
@@ -1720,6 +1678,8 @@ def choose_columns(
         photometry (str, optional): Photometry column picked by the user.
         time (str, optional): Time column picked by the user.
         label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+        error (str, optional): The suggested error column, accepted by the user. Only the
+            column that volightcurve suggests for this photometry is allowed.
 
     Returns:
         ColumnChoice: The chosen columns and the candidates for each choice.
@@ -1740,11 +1700,20 @@ def choose_columns(
                 f"{photometry!r} is not a photometry column of this lightcurve; "
                 f"available: {allowed}."
             )
-    error = paired_error_column(volc, photometry)
+    link = _error_link(volc, photometry)
+    suggested = None
+    if link.how == LINK_AMBIGUOUS:
+        suggested = suggested_error_pairs(volc).get(photometry, {}).get("error")
+    if error is not None and error != suggested:
+        raise ValueError(f"{error!r} is not a suggested error column of {photometry!r}.")
+    error_accepted = error is not None
+    if error is None:
+        error = link.column
 
     time_candidates = _time_candidates(volc)
     if not time_candidates:
         raise ValueError("No time column found in the uploaded file.")
+    time_problem = None
     if time is not None:
         if time not in time_candidates:
             raise ValueError(
@@ -1752,13 +1721,17 @@ def choose_columns(
             )
         time_reason = TIME_CHOSEN
     else:
-        linked = _linked_time_columns(volc, photometry, time_candidates)
-        if len(linked) == 1:
-            time, time_reason = linked[0], TIME_LINKED
+        try:
+            time_link = volc.time_link(photometry)
+        except ValueError as exc:
+            time_link = ColumnLink(None, LINK_NONE, str(exc))
+        if time_link.how == LINK_SAME_GROUP:
+            time, time_reason = time_link.column, TIME_LINKED
         elif len(time_candidates) == 1:
             time, time_reason = time_candidates[0], TIME_ONLY
         else:
             time, time_reason = time_candidates[0], TIME_FIRST_OF_SEVERAL
+            time_problem = time_link.reason
 
     label_candidates = volc.list_label_candidates()
     if label is None:
@@ -1773,7 +1746,7 @@ def choose_columns(
     error_derived, error_missing, error_large_rows = None, None, 0
     if error is None:
         error, error_derived, error_missing, error_large_rows = _derive_error_column(
-            volc, photometry
+            volc, photometry, link
         )
 
     return ColumnChoice(
@@ -1788,6 +1761,9 @@ def choose_columns(
         error_derived=error_derived,
         error_missing=error_missing,
         error_large_rows=error_large_rows,
+        error_suggested=None if error_accepted else suggested,
+        error_accepted=error_accepted,
+        time_problem=time_problem,
     )
 
 
@@ -1864,34 +1840,6 @@ def _resolve_photometry_column(volc: VOLightCurve) -> str | None:
     return None
 
 
-def _resolve_photometry_error_column(volc: VOLightCurve, phot_col: str) -> str | None:
-    """Finds the uncertainty column paired with a photometry column.
-
-    Args:
-        volc (VOLightCurve): Parsed lightcurve container.
-        phot_col (str): Primary photometry column name.
-
-    Returns:
-        str or None: Error column name, if present.
-    """
-    is_mag = is_mag_column(volc.table, phot_col)
-    if is_mag:
-        if "mag_err" in volc.table.colnames:
-            return "mag_err"
-        # Legacy ambiguous exports paired mag-in-``phot`` with ``flux_error``.
-        if "flux_error" in volc.table.colnames:
-            return "flux_error"
-        error_cols = volc.get_mag_error_colnames()
-        return error_cols[0] if error_cols else None
-
-    if "flux_err" in volc.table.colnames:
-        return "flux_err"
-    if "flux_error" in volc.table.colnames:
-        return "flux_error"
-    error_cols = volc.get_flux_error_colnames()
-    return error_cols[0] if error_cols else None
-
-
 def _apply_tabular_meta_to_curvedash(lcd, meta: dict) -> None:
     """Maps ECSV header metadata onto ``CurveDash`` without inventing PhotCal.
 
@@ -1924,6 +1872,7 @@ def _photometry_source_meta(
     *,
     kept: list[str | None],
     error_derived: str | None = None,
+    error_accepted: bool = False,
 ) -> dict:
     """Records which source column became the plotted photometry series.
 
@@ -1938,15 +1887,16 @@ def _photometry_source_meta(
         kept (list[str | None]): Source columns carried into ``CurveDash``.
         error_derived (str, optional): Description of ``err_col`` when volightcurve
             calculated it (``ColumnChoice.error_derived``).
+        error_accepted (bool): The user accepted ``err_col``, suggested from its name.
 
     Returns:
         dict: JSON-serialisable record with ``column``, ``unit``, ``filter``,
         ``error_column``, ``error_derived`` (empty when the error is a column of the
-        file) and ``omitted_columns``.
+        file), ``error_accepted`` and ``omitted_columns``.
     """
     unit = volc.table[phot_col].unit
     photdms = getattr(volc, "photdms", None) or {}
-    photdm = photdms.get(str(phot_col).strip().lower())
+    photdm = photdms.get(phot_col)
     kept_set = {str(c) for c in kept if c}
     return {
         "column": str(phot_col),
@@ -1954,6 +1904,7 @@ def _photometry_source_meta(
         "filter": (photdm.filter_name or "") if photdm is not None else "",
         "error_column": str(err_col) if err_col else "",
         "error_derived": str(error_derived) if error_derived else "",
+        "error_accepted": bool(error_accepted),
         "omitted_columns": [c for c in volc.table.colnames if c not in kept_set],
     }
 
@@ -1991,6 +1942,11 @@ def photometry_source_description(meta: dict, original: str | None) -> str | Non
         )
     elif source.get("error_column"):
         note += f", with its uncertainty from column '{source['error_column']}'"
+        if source.get("error_accepted"):
+            note += (
+                " (chosen by the user from the column names: the source product does not say "
+                "which uncertainty belongs to this column)"
+            )
     note += "."
     omitted = source.get("omitted_columns") or []
     if omitted:
@@ -2025,8 +1981,7 @@ def volc_to_curvedash(
             PhotCal is always taken from ``volc``.
         primary_col (str, optional): Photometry column chosen by the user. It
             must be one of ``list_photometry_candidates``; its error column is
-            found by ``paired_error_column``. ``None`` keeps the default
-            column and error-column rules.
+            the one volightcurve links to it. ``None`` takes the default column.
         choice (ColumnChoice, optional): Result of ``choose_columns``; when given it
             sets the time, photometry, error and label columns (``primary_col`` is
             then ignored), and ``label=None`` means no label.
@@ -2046,6 +2001,7 @@ def volc_to_curvedash(
             volc, filename, choice.time, choice.photometry, choice.error,
             choice.label, use_sector_label=not choice.label_candidates,
             error_derived=choice.error_derived,
+            error_accepted=choice.error_accepted,
         )
     time_cols = get_time_colnames(volc)
     if not time_cols:
@@ -2062,7 +2018,6 @@ def volc_to_curvedash(
         phot_col = _resolve_photometry_column(volc)
         if not phot_col:
             raise ValueError("No photometry (flux or magnitude) column found in the uploaded file.")
-        err_col = None  # resolved below with the legacy rule
     else:
         allowed = [c["column"] for c in list_photometry_candidates(volc)]
         if primary_col not in allowed:
@@ -2071,12 +2026,11 @@ def volc_to_curvedash(
                 f"available: {allowed}."
             )
         phot_col = primary_col
-        err_col = paired_error_column(volc, phot_col)
-        if err_col is None:
-            logger.warning("No error column pairs with photometry column %r.", phot_col)
 
-    if primary_col is None:
-        err_col = _resolve_photometry_error_column(volc, phot_col)
+    link = _error_link(volc, phot_col)
+    err_col = link.column
+    if err_col is None:
+        logger.warning("No error column for photometry column %r: %s", phot_col, link.reason)
     label_cols = get_label_colnames(volc.table)
     return _volc_to_curvedash_with(
         volc, filename, time_col, phot_col, err_col,
@@ -2094,6 +2048,7 @@ def _volc_to_curvedash_with(
     *,
     use_sector_label: bool,
     error_derived: str | None = None,
+    error_accepted: bool = False,
 ):
     """Builds the ``CurveDash`` from the columns ``volc_to_curvedash`` settled on.
 
@@ -2108,6 +2063,8 @@ def _volc_to_curvedash_with(
             single TESS sector in the table metadata, if there is one.
         error_derived (str, optional): Description of ``err_col`` when volightcurve
             calculated it; kept in the photometry-source record for export.
+        error_accepted (bool): The user accepted ``err_col``, suggested from its name;
+            kept in the same record.
 
     Returns:
         CurveDash: The populated CurveDash instance.
@@ -2207,6 +2164,7 @@ def _volc_to_curvedash_with(
         err_col,
         kept=[time_col, phot_col, err_col, label_col],
         error_derived=error_derived,
+        error_accepted=error_accepted,
     )
     for key in ("facility_name", "instrument_name", "lookup_name", "ztf_oid", "user_search_target"):
         if key in meta:

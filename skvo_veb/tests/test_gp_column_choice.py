@@ -39,7 +39,7 @@ def page(tmp_path, monkeypatch):
 def _upload(page):
     page.trigger("upload-lc")
     contents = "data:application/xml;base64," + base64.b64encode(_two_band_votable()).decode()
-    return page.upload_lc(contents, None, None, None, "gaia_two_band.vot", None, TAB)
+    return page.upload_lc(contents, None, None, None, None, "gaia_two_band.vot", None, TAB)
 
 
 def _packet(page) -> dict:
@@ -48,7 +48,7 @@ def _packet(page) -> dict:
 
 def test_upload_packs_the_first_set_with_the_label_as_flag(page):
     result = _upload(page)
-    assert result[-6] == "g_mag" and result[-4] == "g_obs_time" and result[-2] == "source_id"
+    assert result[-7] == "g_mag" and result[-5] == "g_obs_time" and result[-3] == "source_id"
     packet = _packet(page)
     assert packet["schema"] == {
         "time": "g_obs_time", "value": "g_mag", "error": "g_mag_error", "flag": "source_id",
@@ -59,7 +59,7 @@ def test_upload_packs_the_first_set_with_the_label_as_flag(page):
 def test_switching_band_reads_the_stored_file(page):
     _upload(page)
     page.trigger(page._GP_COLUMN_IDS["photometry"])
-    result = page.upload_lc(None, "bp_flux", "g_obs_time", "source_id", None, None, TAB)
+    result = page.upload_lc(None, "bp_flux", "g_obs_time", "source_id", None, None, None, TAB)
     packet = _packet(page)
     assert packet["schema"]["time"] == "bp_obs_time"
     assert packet["schema"]["error"] == "bp_flux_error"
@@ -70,9 +70,9 @@ def test_switching_band_reads_the_stored_file(page):
 def test_label_choice_sets_the_flag(page):
     _upload(page)
     page.trigger(page._GP_COLUMN_IDS["label"])
-    page.upload_lc(None, "g_mag", "g_obs_time", "transit_acq_flags", None, None, TAB)
+    page.upload_lc(None, "g_mag", "g_obs_time", "transit_acq_flags", None, None, None, TAB)
     assert _packet(page)["schema"]["flag"] == "transit_acq_flags"
-    page.upload_lc(None, "g_mag", "g_obs_time", NO_LABEL_OPTION, None, None, TAB)
+    page.upload_lc(None, "g_mag", "g_obs_time", NO_LABEL_OPTION, None, None, None, TAB)
     assert _packet(page)["schema"]["flag"] is None
 
 
@@ -80,7 +80,7 @@ def test_selects_showing_the_current_choice_do_nothing(page):
     _upload(page)
     page.trigger(page._GP_COLUMN_IDS["time"])
     with pytest.raises(PreventUpdate):
-        page.upload_lc(None, "g_mag", "g_obs_time", "source_id", None, None, TAB)
+        page.upload_lc(None, "g_mag", "g_obs_time", "source_id", None, None, None, TAB)
 
 
 def test_restore_refills_the_selects(page):
@@ -92,7 +92,7 @@ def test_restore_refills_the_selects(page):
 def test_failed_switch_keeps_the_curve_and_puts_the_selects_back(page):
     _upload(page)
     page.trigger(page._GP_COLUMN_IDS["photometry"])
-    result = page.upload_lc(None, "source_id", "g_obs_time", "source_id", None, None, TAB)
+    result = page.upload_lc(None, "source_id", "g_obs_time", "source_id", None, None, None, TAB)
     assert "Could not use these columns" in str(result[6])
-    assert result[-6] == "g_mag"
+    assert result[-7] == "g_mag"
     assert len(_packet(page)["data"]) == N_ROWS

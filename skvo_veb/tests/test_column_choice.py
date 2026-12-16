@@ -207,8 +207,8 @@ LEGACY_DAT = """# JD0=2400000
 """
 
 
-def test_legacy_phot_takes_flux_error():
-    """Older Skvo exports wrote the error of ``phot`` as ``flux_error``; it is kept."""
+def test_text_file_phot_takes_flux_error():
+    """Older Skvo exports wrote the error of ``phot`` as ``flux_error``; volightcurve marks it."""
     from skvo_veb.utils.lc_bridge import ingest_volightcurve_file
 
     volc = ingest_volightcurve_file(io.BytesIO(LEGACY_DAT.encode()), "legacy_lc.dat")
@@ -216,7 +216,7 @@ def test_legacy_phot_takes_flux_error():
     assert (choice.photometry, choice.error) == ("phot", "flux_error")
 
 
-def test_legacy_pairing_needs_flux_error_to_be_the_only_error():
+def test_phot_takes_the_error_of_its_own_kind_only():
     """With another error column in the file, ``phot`` gets no borrowed error."""
     rows = "".join(
         f"<TR><TD>{59857.0 + i}</TD><TD>{-0.06 + 0.001 * i}</TD><TD>0.002</TD><TD>0.01</TD></TR>"

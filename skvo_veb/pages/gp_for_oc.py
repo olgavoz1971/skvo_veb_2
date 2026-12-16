@@ -441,6 +441,7 @@ from skvo_veb.utils.lc_bridge import (
     get_intervals_from_phase,
 )
 from skvo_veb.components.column_choice import (
+    N_COLUMN_CHOICE_OUTPUTS,
     changed_control,
     column_choice_controls,
     column_choice_ids,
@@ -1588,7 +1589,9 @@ def _gp_columns_section() -> html.Div:
         "Which columns of the uploaded file make the light curve. The defaults "
         "are the first magnitude column (else flux), the time column the file "
         "links to it, and the first label column. The error column is the one "
-        "the file pairs with the photometry. Changing a column reads the file "
+        "the file pairs with the photometry. If the file does not say which one "
+        "it is, the curve has no errors; a button lets you accept the column "
+        "suggested from the names. Changing a column reads the file "
         "again, like a fresh upload: intervals, trends and fits are reset.",
     )
     return html.Div(
@@ -4700,10 +4703,12 @@ def apply_gp_photcal(n_clicks, *states):
     Output(_GP_COLUMN_IDS["label"], "options"),
     Output(_GP_COLUMN_IDS["label"], "value"),
     Output(_GP_COLUMN_IDS["error"], "children"),
+    Output(_GP_COLUMN_IDS["accept_error"], "style"),
     Input("upload-lc", "contents"),
     Input(_GP_COLUMN_IDS["photometry"], "value"),
     Input(_GP_COLUMN_IDS["time"], "value"),
     Input(_GP_COLUMN_IDS["label"], "value"),
+    Input(_GP_COLUMN_IDS["accept_error"], "n_clicks"),
     State("upload-lc", "filename"),
     State("main-workflow-accordion", "active_item"),
     State("store-gp-user-tab-id", "data"),
@@ -4711,7 +4716,8 @@ def apply_gp_photcal(n_clicks, *states):
     # endregion
 )
 def upload_lc(
-    contents, photometry_col, time_col, label_col, filename, accordion_active, user_tab_id
+    contents, photometry_col, time_col, label_col, _accept_clicks, filename, accordion_active,
+    user_tab_id,
 ):
     """Ingests a light-curve file and opens Lightcurve and intervals on success.
 
@@ -4724,6 +4730,8 @@ def upload_lc(
         photometry_col: Photometry column select value.
         time_col: Time column select value.
         label_col: Label column select value.
+        _accept_clicks: Clicks on the button that accepts the suggested error column
+            (trigger only).
         filename: Original upload filename.
         accordion_active: Current workflow accordion ``active_item``.
         user_tab_id: Existing session cache key, if any.
@@ -4742,7 +4750,7 @@ def upload_lc(
         logger.info("Uploading lightcurve: %s", filename)
         if contents is None:
             raise PreventUpdate
-        request = (None, None, None)
+        request = (None, None, None, None)
     else:
         stored = read_page_blob(GP_PAGE_NAMESPACE, user_tab_id, GP_UPLOAD_CHOICE_BLOB)
         if not stored:
@@ -4775,6 +4783,7 @@ def upload_lc(
             photometry=request[0],
             time=request[1],
             label=request[2],
+            error=request[3],
         )
         packet = json.loads(lc_json_string)
         lc_json_string = json.dumps(packet)
@@ -4858,7 +4867,7 @@ def upload_lc(
             dash.no_update,
             dash.no_update,
             dash.no_update,
-            *(dash.no_update,) * 7,
+            *(dash.no_update,) * N_COLUMN_CHOICE_OUTPUTS,
         )
 
 
@@ -4870,6 +4879,7 @@ def upload_lc(
     Output(_GP_COLUMN_IDS["label"], "options", allow_duplicate=True),
     Output(_GP_COLUMN_IDS["label"], "value", allow_duplicate=True),
     Output(_GP_COLUMN_IDS["error"], "children", allow_duplicate=True),
+    Output(_GP_COLUMN_IDS["accept_error"], "style", allow_duplicate=True),
     Input("store-gp-user-tab-id", "data"),
     prevent_initial_call="initial_duplicate",
 )

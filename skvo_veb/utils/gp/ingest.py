@@ -22,6 +22,7 @@ def pack_uploaded_lightcurve_with_choice(
     photometry: str | None = None,
     time: str | None = None,
     label: str | None = None,
+    error: str | None = None,
 ) -> tuple[str, ColumnChoice]:
     """Ingests user bytes on the chosen columns and serialises them for the session cache.
 
@@ -36,6 +37,7 @@ def pack_uploaded_lightcurve_with_choice(
         photometry (str, optional): Photometry column picked by the user.
         time (str, optional): Time column picked by the user.
         label (str, optional): Label column picked by the user, or ``NO_LABEL``.
+        error (str, optional): Suggested error column accepted by the user.
 
     Returns:
         tuple: Transport JSON from ``pack_volc_to_json`` and the ``ColumnChoice``.
@@ -46,7 +48,7 @@ def pack_uploaded_lightcurve_with_choice(
     """
     volc = ingest_volightcurve_file(io.BytesIO(decoded), filename)
     try:
-        choice = choose_columns(volc, photometry=photometry, time=time, label=label)
+        choice = choose_columns(volc, photometry=photometry, time=time, label=label, error=error)
     except ValueError as exc:
         raise PipeException(str(exc)) from exc
     drop_rows_empty_in_choice(volc, choice)

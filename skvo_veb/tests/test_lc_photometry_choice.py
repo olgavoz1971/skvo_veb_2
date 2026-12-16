@@ -9,9 +9,9 @@ import pytest
 
 from skvo_veb.utils.lc_bridge import (
     build_votable_kwargs_from_metadata,
+    choose_columns,
     export_curvedash,
     list_photometry_candidates,
-    paired_error_column,
     volc_to_curvedash,
 )
 from skvo_veb.components.column_choice import photometry_options as photometry_select_options
@@ -61,10 +61,10 @@ def test_candidates_list_flux_columns_without_background(volc):
     assert candidates[0]["filter"] == "TESS"
 
 
-def test_paired_error_column_follows_photcal_reference(volc):
+def test_error_column_follows_photcal_reference(volc):
     """Each flux column gets the error column with the same photcal group."""
-    assert paired_error_column(volc, "pdcsap_flux") == "pdcsap_flux_err"
-    assert paired_error_column(volc, "sap_flux") == "sap_flux_err"
+    assert choose_columns(volc, photometry="pdcsap_flux").error == "pdcsap_flux_err"
+    assert choose_columns(volc, photometry="sap_flux").error == "sap_flux_err"
 
 
 def test_curvedash_default_column_is_unchanged(volc):

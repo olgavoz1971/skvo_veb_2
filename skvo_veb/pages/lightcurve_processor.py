@@ -34,6 +34,7 @@ from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
 from skvo_veb.utils.lc_readiness import readiness_message
 from skvo_veb.components.photcal_editor import photcal_editor_body, photcal_field_ids
 from skvo_veb.components.column_choice import (
+    N_COLUMN_CHOICE_OUTPUTS,
     changed_control,
     column_choice_controls,
     column_choice_ids,
@@ -695,6 +696,8 @@ def _lightcurve_drawer() -> list:
             "defaults are the first magnitude column (else flux), the time "
             "column the file links to it, and the first label column. The "
             "error column is the one the file pairs with the photometry. "
+            "If the file does not say which one it is, the curve has no errors; "
+            "a button lets you accept the column suggested from the names. "
             "Changing a column reads the file again, like a fresh upload: "
             "edits, crops and fits are reset.",
             [column_choice_controls("lc-processor")],
@@ -1945,16 +1948,18 @@ def _readiness_alert(lcd, choice=None):
     Output(_COLUMN_IDS["label"], "options"),
     Output(_COLUMN_IDS["label"], "value"),
     Output(_COLUMN_IDS["error"], "children"),
+    Output(_COLUMN_IDS["accept_error"], "style"),
     Input("lc-processor-upload-lc", "contents"),
     Input(_COLUMN_IDS["photometry"], "value"),
     Input(_COLUMN_IDS["time"], "value"),
     Input(_COLUMN_IDS["label"], "value"),
+    Input(_COLUMN_IDS["accept_error"], "n_clicks"),
     State("lc-processor-upload-lc", "filename"),
     State("store-lc-processor-user-tab-id", "data"),
     prevent_initial_call=True,
 )
 def upload_lightcurve(
-    contents, photometry_col, time_col, label_col, filename, user_tab_id
+    contents, photometry_col, time_col, label_col, _accept_clicks, filename, user_tab_id
 ):
     """Ingests a file into the session cache, or reads it again on other columns.
 
@@ -1967,6 +1972,8 @@ def upload_lightcurve(
         photometry_col: Photometry column select value.
         time_col: Time column select value.
         label_col: Label column select value.
+        _accept_clicks: Clicks on the button that accepts the suggested error column
+            (trigger only).
         filename: Original filename.
         user_tab_id: Existing tab id, if any.
 
@@ -1980,7 +1987,7 @@ def upload_lightcurve(
     if trigger == "lc-processor-upload-lc":
         if contents is None:
             raise PreventUpdate
-        request = (None, None, None)
+        request = (None, None, None, None)
     else:
         stored = read_page_blob(PAGE_NAMESPACE, user_tab_id, UPLOAD_CHOICE_BLOB)
         if not stored:
@@ -2012,6 +2019,7 @@ def upload_lightcurve(
             photometry=request[0],
             time=request[1],
             label=request[2],
+            error=request[3],
         )
         if user_tab_id is None:
             user_tab_id = generate_user_tab_id()
@@ -2084,7 +2092,7 @@ def upload_lightcurve(
             result[5] = status_alert(
                 f"Could not use these columns: {format_user_upload_error(exc)}", "warning"
             )
-            result[-7:] = column_choice_outputs(stored["choice"])
+            result[-N_COLUMN_CHOICE_OUTPUTS:] = column_choice_outputs(stored["choice"])
             return tuple(result)
         result = [no_update] * n_outputs
         result[3] = _upload_status(filename or "upload", tone="error")
@@ -2149,6 +2157,7 @@ def restore_processor_curve_controls(user_tab_id):
     Output(_COLUMN_IDS["label"], "options", allow_duplicate=True),
     Output(_COLUMN_IDS["label"], "value", allow_duplicate=True),
     Output(_COLUMN_IDS["error"], "children", allow_duplicate=True),
+    Output(_COLUMN_IDS["accept_error"], "style", allow_duplicate=True),
     Input("store-lc-processor-user-tab-id", "data"),
     prevent_initial_call="initial_duplicate",
 )

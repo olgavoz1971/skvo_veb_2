@@ -2,7 +2,9 @@
 
 Every lightcurve page offers the same three selects, filled from
 ``lc_bridge.choose_columns``, plus a line naming the error column of the chosen
-photometry: paired in the file, calculated by volightcurve, or none and why. Ids are prefixed so several pages can host the controls.
+photometry: paired in the file, calculated by volightcurve, or none and why. When
+volightcurve suggests an error column from its name, a button accepts it. Ids are prefixed
+so several pages can host the controls.
 Callbacks stay page-owned.
 """
 
@@ -27,7 +29,13 @@ COLUMN_CHOICE_SUFFIXES: dict[str, str] = {
     "time": "time-column",
     "label": "label-column",
     "error": "error-column",
+    "accept_error": "accept-error-column",
 }
+
+# Number of values in ``column_choice_outputs``.
+N_COLUMN_CHOICE_OUTPUTS = 8
+
+_HIDDEN = {"display": "none"}
 
 
 def column_choice_ids(prefix: str) -> dict[str, str]:
@@ -37,7 +45,8 @@ def column_choice_ids(prefix: str) -> dict[str, str]:
         prefix (str): Page id prefix, for example ``lc-processor``.
 
     Returns:
-        dict: Keys ``photometry``, ``time``, ``label`` (selects) and ``error`` (text).
+        dict: Keys ``photometry``, ``time``, ``label`` (selects), ``error`` (text) and
+        ``accept_error`` (button).
     """
     return {key: f"{prefix}-{suffix}" for key, suffix in COLUMN_CHOICE_SUFFIXES.items()}
 
@@ -48,7 +57,7 @@ def column_choice_controls(
     label_class: str = "lcp-section-label",
     label_style: dict | None = None,
 ) -> html.Div:
-    """Builds the three column selects and the error-column line.
+    """Builds the three column selects, the error-column line and the accept button.
 
     Args:
         prefix (str): Page id prefix.
@@ -66,6 +75,17 @@ def column_choice_controls(
         )
         children.append(dbc.Select(id=ids[key], options=[], value=None, size="sm"))
     children.append(html.Div(id=ids["error"], className="small text-muted mt-1"))
+    children.append(
+        dbc.Button(
+            "Use the suggested error column",
+            id=ids["accept_error"],
+            size="sm",
+            color="secondary",
+            outline=True,
+            className="mt-1",
+            style=_HIDDEN,
+        )
+    )
     return html.Div(children)
 
 
@@ -109,6 +129,8 @@ def column_choice_payload(choice: ColumnChoice) -> dict:
         "error_derived": choice.error_derived,
         "error_missing": choice.error_missing,
         "error_large_rows": choice.error_large_rows,
+        "error_suggested": choice.error_suggested,
+        "error_accepted": choice.error_accepted,
     }
 
 
@@ -140,10 +162,11 @@ def column_choice_outputs(payload: dict | None) -> tuple:
 
     Returns:
         tuple: Photometry options and value, time options and value, label options
-        and value, error-column text.
+        and value, error-column text, style of the accept button (hidden without a
+        suggestion).
     """
     if not payload:
-        return [], None, [], None, [], None, ""
+        return [], None, [], None, [], None, "", _HIDDEN
     time_options = [{"label": name, "value": name} for name in payload["time_candidates"]]
     label_options = [{"label": name, "value": name} for name in payload["label_candidates"]]
     label_options.append({"label": "none", "value": NO_LABEL_OPTION})
@@ -156,6 +179,7 @@ def column_choice_outputs(payload: dict | None) -> tuple:
         label_options,
         label_select_value(payload.get("label")),
         error_text,
+        {} if payload.get("error_suggested") else _HIDDEN,
     )
 
 
@@ -167,12 +191,20 @@ def error_line(payload: dict) -> str:
 
     Returns:
         str: ``Error column: ...``: the paired column; a calculated column with the
-        first sentence of its description and the rows where it is large; or none,
-        with the reason.
+        first sentence of its description and the rows where it is large; a suggested
+        column the user accepted; or none, with the reason and the suggestion, if any.
     """
     error = payload.get("error")
     if not error:
-        return f"Error column: none. {payload.get('error_missing') or NO_ERROR_PAIRED}"
+        text = f"Error column: none. {payload.get('error_missing') or NO_ERROR_PAIRED}"
+        if payload.get("error_suggested"):
+            text += f" Suggested from the column names: {payload['error_suggested']}."
+        return text
+    if payload.get("error_accepted"):
+        return (
+            f"Error column: {error}, suggested from its name and accepted by you. "
+            "The file does not say that it belongs to this photometry."
+        )
     derived = payload.get("error_derived")
     if not derived:
         return f"Error column: {error}"
@@ -192,30 +224,38 @@ def column_request(changed: str, photometry, time, label, stored: dict) -> tuple
     """Works out the columns to read after a column select changed.
 
     A new photometry column brings its own linked time column; a new time or label
-    keeps the rest. A time column the user picked earlier is kept.
+    keeps the rest. A time column the user picked earlier is kept. An accepted error
+    column is kept until the photometry changes.
 
     Args:
-        changed (str): ``photometry``, ``time`` or ``label``: the select that changed.
+        changed (str): ``photometry``, ``time`` or ``label``: the select that changed, or
+            ``accept_error``: the button was pressed.
         photometry (str, optional): Photometry select value.
         time (str, optional): Time select value.
         label (str, optional): Label select value.
         stored (dict): Current ``column_choice_payload``.
 
     Returns:
-        tuple or None: ``(photometry, time, label)`` for ``choose_columns``, or
+        tuple or None: ``(photometry, time, label, error)`` for ``choose_columns``, or
         ``None`` when the selects show the current choice (nothing to do, for
         example right after the selects were restored on a page reload).
     """
+    kept_time = stored["time"] if stored.get("time_reason") == TIME_CHOSEN else None
+    if changed == "accept_error":
+        suggested = stored.get("error_suggested")
+        if not suggested:
+            return None
+        return stored["photometry"], kept_time, label_request(label), suggested
     if (photometry, time, label) == (
         stored["photometry"], stored["time"], label_select_value(stored.get("label"))
     ):
         return None
-    kept_time = stored["time"] if stored.get("time_reason") == TIME_CHOSEN else None
     if changed == "photometry":
-        return photometry, kept_time, label_request(label)
+        return photometry, kept_time, label_request(label), None
+    kept_error = stored["error"] if stored.get("error_accepted") else None
     if changed == "time":
-        return stored["photometry"], time, label_request(label)
-    return stored["photometry"], kept_time, label_request(label)
+        return stored["photometry"], time, label_request(label), kept_error
+    return stored["photometry"], kept_time, label_request(label), kept_error
 
 
 def changed_control(prefix: str, triggered_id) -> str | None:
@@ -226,7 +266,8 @@ def changed_control(prefix: str, triggered_id) -> str | None:
         triggered_id: ``dash.ctx.triggered_id``.
 
     Returns:
-        str or None: ``photometry``, ``time`` or ``label``; ``None`` for another trigger.
+        str or None: ``photometry``, ``time``, ``label`` or ``accept_error``; ``None`` for
+        another trigger.
     """
     for key, component_id in column_choice_ids(prefix).items():
         if key != "error" and component_id == triggered_id:
