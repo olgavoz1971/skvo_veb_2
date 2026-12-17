@@ -76,15 +76,19 @@ def _magnitude_range(g_from, g_to) -> tuple[float, float] | None:
         return None
     if g_from in (None, '') or g_to in (None, ''):
         raise PipeException('Give both ends of the G range, or none.')
-    return float(g_from), float(g_to)
+    try:
+        return float(g_from), float(g_to)
+    except (TypeError, ValueError) as exc:
+        raise PipeException('The G range must be two numbers, for example 14 and 16.') from exc
 
 
-def _resolve_name(name: str, radius_arcsec: float) -> tuple[Table, str]:
+def _resolve_name(name: str, radius_arcsec: float, status) -> tuple[Table, str]:
     """Simbad first; VSX only when Simbad does not know the name; stop when Simbad is away.
 
     Args:
         name (str): Name typed by the user.
         radius_arcsec (float): Radius for the search around the position.
+        status (Callable[[str], None]): Shows the current step to the user.
 
     Returns:
         tuple: Candidates and the name for the issued files.
@@ -92,6 +96,7 @@ def _resolve_name(name: str, radius_arcsec: float) -> tuple[Table, str]:
     Raises:
         PipeException: When neither knows the name, or Simbad cannot be reached.
     """
+    status(f'Asking Simbad for "{name}"…')
     try:
         found = resolve_simbad_name(name)
     except SimbadUnreachableError as exc:
@@ -109,17 +114,20 @@ def _resolve_name(name: str, radius_arcsec: float) -> tuple[Table, str]:
             ra_deg=found.ra_deg,
             dec_deg=found.dec_deg,
         )
+        status(f'Simbad: {found.main_id}. Asking the Gaia DR4 archive for the star and its neighbours…')
         return candidates_for_simbad(target, radius_arcsec), found.main_id
+    status(f'Simbad does not know "{name}". Asking VSX…')
     try:
         star = resolve_vsx(name)
     except VsxNotResolvedError as exc:
         raise PipeException(f'"{name}" is known neither to Simbad nor to VSX.') from exc
     except ValueError as exc:
         raise PipeException(f'Simbad does not know "{name}", and VSX did not answer: {exc}') from exc
+    status(f'VSX: {star.name}. Asking the Gaia DR4 archive for the star and its neighbours…')
     return candidates_for_vsx(star, radius_arcsec), star.name
 
 
-def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=None) -> dict:
+def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=None, status=None) -> dict:
     """Finds the Gaia DR4 candidates for the form of the page.
 
     Args:
@@ -128,6 +136,7 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
         radius_arcsec: Radius of the search around a position.
         g_from: Brightest G, for a search by position; empty for none.
         g_to: Faintest G, for a search by position; empty for none.
+        status (Callable[[str], None], optional): Shows the current step to the user.
 
     Returns:
         dict: ``rows`` (``candidate_rows``), ``notes`` (texts of ``lc_discovery``),
@@ -137,6 +146,7 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
     Raises:
         PipeException: When the input is wrong or an archive does not answer.
     """
+    status = status or (lambda _message: None)
     text = str(text or '').strip()
     if not text:
         raise PipeException('Type a position, a name or a Gaia id.')
@@ -158,14 +168,19 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
                     'or "18 03 33.6 -30 01 48" (hours, degrees).'
                 ) from exc
             centre = [float(coord.ra.deg), float(coord.dec.deg)]
+            status(f'Asking the Gaia DR4 archive for the stars within {radius:g}″ and their neighbours…')
             table = candidates_by_position(
                 centre[0], centre[1], radius, magnitude_range=_magnitude_range(g_from, g_to)
             )
         elif search_by == SEARCH_NAME:
-            table, object_name = _resolve_name(text, radius)
+            table, object_name = _resolve_name(text, radius, status)
         elif search_by in (SEARCH_DR3, SEARCH_DR4):
             if not text.isdigit():
                 raise PipeException('A Gaia id has digits only.')
+            if search_by == SEARCH_DR3:
+                status('Asking the Gaia DR4 archive which DR4 star(s) this DR3 id became, and their neighbours…')
+            else:
+                status('Asking the Gaia DR4 archive for this star and its neighbours…')
             table = candidates_by_source_id(int(text), release=3 if search_by == SEARCH_DR3 else 4)
         else:
             raise PipeException(f'Unknown kind of search: {search_by!r}.')

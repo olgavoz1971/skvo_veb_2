@@ -73,9 +73,10 @@ register_page(
 )
 
 ALADIN_SIZE_PX = 380
+_HIDDEN, _SHOWN = {'display': 'none'}, {'display': 'block'}  # the search step line
 
 _SEARCH_LABELS = {
-    SEARCH_POSITION: ('Position', 'RA Dec, degrees or hours and degrees', '270.89 -30.03'),
+    SEARCH_POSITION: ('Position', 'RA Dec', '270.89 -30.03'),
     SEARCH_NAME: ('Name (Simbad, VSX)', 'Name', "Barnard's star"),
     SEARCH_DR3: ('Gaia DR3 id', 'Gaia DR3 source_id', ''),
     SEARCH_DR4: ('Gaia DR4 id', 'Gaia DR4 source_id', ''),
@@ -124,14 +125,14 @@ def _search_panel():
             html.Div(
                 [
                     html.Label(id='fp_search_text_label', className='fp-label'),
-                    dbc.Input(id='fp_search_text', type='text', size='sm',
+                    dbc.Input(id='fp_search_text', type='search', size='sm',
                               persistence=True, persistence_type='session'),
                 ],
                 className='fp-field',
             ),
             _field(
                 'Radius, arcsec',
-                dbc.Input(id='fp_radius', type='number', min=0.1, max=60, step=0.1, value=5, size='sm',
+                dbc.Input(id='fp_radius', type='search', inputMode='decimal', value='5', size='sm',
                           persistence=True, persistence_type='session'),
             ),
             html.Div(
@@ -139,9 +140,9 @@ def _search_panel():
                     html.Label('G magnitude, from / to', className='fp-label'),
                     html.Div(
                         [
-                            dbc.Input(id='fp_g_from', type='number', size='sm',
+                            dbc.Input(id='fp_g_from', type='search', inputMode='decimal', size='sm',
                                       persistence=True, persistence_type='session'),
-                            dbc.Input(id='fp_g_to', type='number', size='sm',
+                            dbc.Input(id='fp_g_to', type='search', inputMode='decimal', size='sm',
                                       persistence=True, persistence_type='session'),
                         ],
                         className='fp-pair',
@@ -151,7 +152,15 @@ def _search_panel():
                 ],
                 className='fp-field',
             ),
-            dbc.Button('Find stars', id='fp_find_button', color='primary', size='sm', className='w-100'),
+            html.Div(
+                [
+                    dbc.Button('Find stars', id='fp_find_button', color='primary', size='sm'),
+                    dbc.Button('Cancel', id='fp_cancel_find_button', color='danger', outline=True, size='sm',
+                               disabled=True),
+                ],
+                className='fp-actions',
+            ),
+            html.Div(id='fp_find_status', className='fp-status', style=_HIDDEN),
             html.Div(id='fp_find_alert'),
         ],
         className='fp-side fp-stack',
@@ -256,7 +265,7 @@ def _request_box(services):
             html.Div(id='fp_service_description', className='fp-help'),
             _field(
                 'Name in the files',
-                dbc.Input(id='fp_object_name', type='text', size='sm'),
+                dbc.Input(id='fp_object_name', type='search', size='sm'),
                 'The name you searched for. Change it if you chose another star; empty: the Gaia DR4 id.',
             ),
             *option_blocks,
@@ -265,8 +274,8 @@ def _request_box(services):
                     html.Label('Time, MJD, from / to', className='fp-label'),
                     html.Div(
                         [
-                            dbc.Input(id='fp_t0', type='number', size='sm', placeholder='start'),
-                            dbc.Input(id='fp_t1', type='number', size='sm', placeholder='now'),
+                            dbc.Input(id='fp_t0', type='search', inputMode='decimal', size='sm', placeholder='start'),
+                            dbc.Input(id='fp_t1', type='search', inputMode='decimal', size='sm', placeholder='now'),
                         ],
                         className='fp-pair',
                     ),
@@ -431,14 +440,23 @@ def label_search_text(search_by):
     State('fp_radius', 'value'),
     State('fp_g_from', 'value'),
     State('fp_g_to', 'value'),
-    running=[(Output('fp_find_button', 'disabled'), True, False)],
+    running=[
+        (Output('fp_find_button', 'disabled'), True, False),
+        (Output('fp_cancel_find_button', 'disabled'), False, True),
+    ],
+    cancel=[Input('fp_cancel_find_button', 'n_clicks')],
+    progress=[Output('fp_find_status', 'children'), Output('fp_find_status', 'style')],
+    progress_default=('', _HIDDEN),
     background=True,
     prevent_initial_call=True,
 )
-def find_stars(_clicks, search_by, text, radius, g_from, g_to):
-    """Asks Simbad, VSX and Gaia DR4 for the candidates. No login passes through here."""
+def find_stars(set_progress, _clicks, search_by, text, radius, g_from, g_to):
+    """Asks Simbad, VSX and Gaia DR4 for the candidates, showing each step. No login passes through here."""
     try:
-        found = find_candidates(search_by, text, radius, g_from, g_to)
+        found = find_candidates(
+            search_by, text, radius, g_from, g_to,
+            status=lambda message: set_progress((message, _SHOWN)),
+        )
     except PipeException as exc:
         return no_update, no_update, status_alert(str(exc), 'warning')
     message = None if found['rows'] else status_alert('No Gaia DR4 star found. See the notes.', 'info')

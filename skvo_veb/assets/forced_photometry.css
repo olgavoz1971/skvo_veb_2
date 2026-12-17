@@ -103,6 +103,15 @@
     color: #555;
 }
 
+/* Current step of a running search, as on Discovery */
+.fp-status {
+    font-size: var(--fp-text-sm);
+    line-height: 1.4;
+    padding: var(--fp-space-xs) var(--fp-space-sm);
+    background: rgba(255, 255, 255, 0.35);
+    border-radius: var(--fp-radius);
+}
+
 .fp-warn {
     font-size: var(--fp-text-sm);
     color: var(--fp-caution);
@@ -129,6 +138,17 @@
 .fp-grid {
     height: var(--fp-grid-height);
     width: 100%;
+}
+
+/* Cells outlined and the chosen star marked as in the Discovery catalogue */
+.fp-grid .ag-cell:not(:last-child) {
+    border-right: 1px solid var(--ag-border-color, #bdc3c7);
+}
+
+.fp-grid .ag-row-selected {
+    background-color: #ffe08a !important;
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 #d39e00;
 }
 
 .fp-notes {
