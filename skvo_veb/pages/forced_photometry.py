@@ -72,12 +72,6 @@ register_page(
     in_navbar=True,
 )
 
-PAN_STARRS_SURVEY = {
-    'name': 'Pan-STARRS DR1',
-    'url': 'https://alasky.cds.unistra.fr/Pan-STARRS/DR1/color-z-zg-g',
-    'maxOrder': 11,
-}
-SURVEYS = {'dss2': None, 'panstarrs': PAN_STARRS_SURVEY}  # None: the DSS2 of the component
 ALADIN_SIZE_PX = 380
 
 _SEARCH_LABELS = {
@@ -193,7 +187,10 @@ def _candidates_panel():
 
 
 def _sky_panel():
-    """Right panel: Aladin Lite v2 (the local copy of the component), the survey and the drawings."""
+    """Right panel: Aladin Lite v2 (the local copy of the component) and the drawings.
+
+    The images are chosen in the Aladin window itself (its layers button).
+    """
     legend = [
         html.Span(className='fp-key fp-key-candidate'), 'candidates at 2017.5 ',
         html.Span(className='fp-key fp-key-circle'), '6″ circle ',
@@ -210,12 +207,6 @@ def _sky_panel():
                 target='270.89 -30.03',
                 stars=[],
                 shapes=[],
-            ),
-            dbc.RadioItems(
-                id='fp_survey',
-                options=[{'label': 'DSS2', 'value': 'dss2'}, {'label': 'Pan-STARRS DR1', 'value': 'panstarrs'}],
-                value='dss2',
-                inline=True,
             ),
             html.Div(
                 [
@@ -542,12 +533,6 @@ def show_chosen_star(row, show_path, show_circle, star):
     if warning:
         card.append(html.Div(warning, className='fp-warn'))
     return shapes, selected, card
-
-
-@callback(Output('fp_aladin', 'survey'), Input('fp_survey', 'value'), prevent_initial_call=True)
-def change_survey(survey):
-    """Changes the images under the stars."""
-    return SURVEYS.get(survey)
 
 
 # --- the request ------------------------------------------------------------------------
