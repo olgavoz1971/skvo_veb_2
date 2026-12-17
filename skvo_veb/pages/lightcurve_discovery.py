@@ -52,6 +52,7 @@ from skvo_veb.utils.lc_discovery_load import (
     curvedash_with_choice,
     discovery_export_basename,
     fetch_discovery_votable_bytes,
+    handover_catalog_row,
     mission_id_from_catalog_row,
 )
 from skvo_veb.components.column_choice import (
@@ -1046,8 +1047,13 @@ def _lightcurve_graph_panel():
         # xs=12,
         # style={'padding': '10px', 'background': 'Silver', 'border-radius': '5px'},
 
-def layout():
+def layout(handover=None, **_query):
     """Returns the Lightcurve Discovery page layout.
+
+    Args:
+        handover (str, optional): Id of a light curve that another page handed over
+            (``/lc_discovery?handover=<id>``); it opens on the Lightcurve tab.
+        **_query: Other query parameters of the link, ignored.
 
     Returns:
         dash_bootstrap_components.Container: Full page with Search and Light curve tabs.
@@ -1092,6 +1098,7 @@ def layout():
                 id='lc_discovery_tabs',
                 className='lc-discovery-tabs mb-2',
             ),
+            dcc.Store(id='store_lc_discovery_handover', data=handover),
             dcc.Store(id='store_lc_discovery_user_tab_id', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_lc_revision', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_catalog', **SESSION_STORE),
@@ -1661,6 +1668,68 @@ def toggle_lc_discovery_fetch_buttons(lc_key):
     return disabled, disabled
 
 
+def _load_curve_outputs(catalog_row, lc_key, *, force_refresh, phase_view, user_tab_id):
+    """Loads one light curve into this tab and returns the outputs that show it.
+
+    Shared by a fetch from the catalogue and a light curve handed over by another page.
+
+    Args:
+        catalog_row (dict): Catalogue row with ``lc_key``.
+        lc_key (str): Its ``lc_key``.
+        force_refresh (bool): Bypass the caches.
+        phase_view (bool): Current fold switch state.
+        user_tab_id (str, optional): Session plot-store key; a new one when missing.
+
+    Returns:
+        dict: The outputs of ``fetch_lc_discovery_lightcurve``.
+
+    Raises:
+        PipeException: When the light curve cannot be read.
+    """
+    fold_controls_style = {'display': 'block', 'min-height': '30px'}
+    fold_warning_style = {'display': 'none'}
+    lcd, choice = curvedash_with_choice(
+        catalog_row,
+        force_refresh=force_refresh,
+    )
+    photometry_choice = {
+        'lc_key': lc_key,
+        'catalog_row': catalog_row,
+        'choice': column_choice_payload(choice),
+    }
+    lcd.folded_view = bool(phase_view)
+
+    # Full precision: Recalc Phase writes the box value back onto the curve.
+    period = lcd.period or None
+    if period is None:
+        fold_controls_style = {'display': 'none', 'min-height': '30px'}
+        fold_warning_style = {'display': 'block'}
+        lcd.folded_view = False
+
+    if user_tab_id is None:
+        user_tab_id = generate_user_tab_id()
+
+    write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
+    return dict(
+        plot_alert_message=_column_choice_alert(lcd, choice),
+        fold_controls_style=fold_controls_style,
+        fold_warning_style=fold_warning_style,
+        user_tab_id=user_tab_id,
+        revision=_bump_lc_revision(),
+        period_val=period,
+        epoch_val=_display_epoch_value(lcd),
+        mag_switch=lcd.active_domain == DOMAIN_MAG,
+        fold_switch=lcd.folded_view,
+        fetch_spinner=None,
+        catalog_alert_message=None,
+        plot_tab_disabled=False,
+        active_tab='lc_discovery_plot_tab',
+        selected_perm=[],
+        zoom=None,
+        photometry_choice=photometry_choice,
+    )
+
+
 @callback(
     output=dict(
         plot_alert_message=Output('lc_discovery_plot_alert', 'children', allow_duplicate=True),
@@ -1782,33 +1851,14 @@ def fetch_lc_discovery_lightcurve(
             photometry_choice=no_update,
         )
 
-    fold_controls_style = {'display': 'block', 'min-height': '30px'}
-    fold_warning_style = {'display': 'none'}
-
     try:
-        lcd, choice = curvedash_with_choice(
+        outputs = _load_curve_outputs(
             catalog_row,
+            lc_key,
             force_refresh=force_refresh,
+            phase_view=phase_view,
+            user_tab_id=user_tab_id,
         )
-        photometry_choice = {
-            'lc_key': lc_key,
-            'catalog_row': catalog_row,
-            'choice': column_choice_payload(choice),
-        }
-        lcd.folded_view = bool(phase_view)
-
-        # Full precision: Recalc Phase writes the box value back onto the curve.
-        period = lcd.period or None
-        if period is None:
-            fold_controls_style = {'display': 'none', 'min-height': '30px'}
-            fold_warning_style = {'display': 'block'}
-            lcd.folded_view = False
-
-        if user_tab_id is None:
-            user_tab_id = generate_user_tab_id()
-
-        write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
-
         object_label = catalog_row.get('object_name') or 'object'
         filter_label = catalog_row.get('filter_name') or ''
         status_line = f'Loaded {object_label}'
@@ -1817,25 +1867,7 @@ def fetch_lc_discovery_lightcurve(
         if force_refresh:
             status_line = f'Re-retrieve complete - {status_line}'
         logger.info("Discovery lightcurve fetch succeeded: %s", status_line)
-
-        return dict(
-            plot_alert_message=_column_choice_alert(lcd, choice),
-            fold_controls_style=fold_controls_style,
-            fold_warning_style=fold_warning_style,
-            user_tab_id=user_tab_id,
-            revision=_bump_lc_revision(),
-            period_val=period,
-            epoch_val=_display_epoch_value(lcd),
-            mag_switch=lcd.active_domain == DOMAIN_MAG,
-            fold_switch=lcd.folded_view,
-            fetch_spinner=None,
-            catalog_alert_message=None,
-            plot_tab_disabled=False,
-            active_tab='lc_discovery_plot_tab',
-            selected_perm=[],
-            zoom=None,
-            photometry_choice=photometry_choice,
-        )
+        return outputs
     except Exception as exc:
         logger.warning('lightcurve_discovery.fetch_lc_discovery_lightcurve: %s', exc)
         return dict(
@@ -1856,6 +1888,96 @@ def fetch_lc_discovery_lightcurve(
             zoom=no_update,
             photometry_choice=no_update,
         )
+
+
+@callback(
+    output=dict(
+        plot_alert_message=Output('lc_discovery_plot_alert', 'children', allow_duplicate=True),
+        fold_controls_style=Output('lc_discovery_fold_controls', 'style', allow_duplicate=True),
+        fold_warning_style=Output('lc_discovery_fold_warning_label', 'style', allow_duplicate=True),
+        user_tab_id=Output('store_lc_discovery_user_tab_id', 'data', allow_duplicate=True),
+        revision=Output('store_lc_discovery_lc_revision', 'data', allow_duplicate=True),
+        period_val=Output('lc_discovery_period_input', 'value', allow_duplicate=True),
+        epoch_val=Output('lc_discovery_epoch_input', 'value', allow_duplicate=True),
+        mag_switch=Output('lc_discovery_mag_switch', 'value', allow_duplicate=True),
+        fold_switch=Output('lc_discovery_fold_switch', 'value', allow_duplicate=True),
+        fetch_spinner=Output('lc_discovery_catalog_spinner_target', 'children', allow_duplicate=True),
+        catalog_alert_message=Output('lc_discovery_catalog_alert', 'children', allow_duplicate=True),
+        plot_tab_disabled=Output('lc_discovery_plot_tab', 'disabled', allow_duplicate=True),
+        active_tab=Output('lc_discovery_tabs', 'active_tab', allow_duplicate=True),
+        selected_perm=Output('store_lc_discovery_selected_perm', 'data', allow_duplicate=True),
+        zoom=Output('store_lc_discovery_zoom', 'data', allow_duplicate=True),
+        photometry_choice=Output('store_lc_discovery_photometry_choice', 'data', allow_duplicate=True),
+    ),
+    inputs=dict(handover=Input('store_lc_discovery_handover', 'data')),
+    state=dict(
+        phase_view=State('lc_discovery_fold_switch', 'value'),
+        user_tab_id=State('store_lc_discovery_user_tab_id', 'data'),
+    ),
+    prevent_initial_call='initial_duplicate',
+)
+def open_handed_over_lightcurve(handover, phase_view, user_tab_id):
+    """Opens a light curve that another page handed over, for example Forced photometry.
+
+    The VOTable is read from the shared server cache, where that page put it; nothing
+    is fetched from an archive. It replaces the light curve open in this tab.
+
+    Args:
+        handover (str, optional): Id from the link ``/lc_discovery?handover=<id>``.
+        phase_view (bool): Current fold switch state.
+        user_tab_id (str, optional): Session plot-store key.
+
+    Returns:
+        dict: The outputs of ``fetch_lc_discovery_lightcurve``.
+
+    Raises:
+        PreventUpdate: When the page was opened without a handover.
+    """
+    if not handover:
+        raise PreventUpdate
+    try:
+        catalog_row = handover_catalog_row(handover)
+        outputs = _load_curve_outputs(
+            catalog_row,
+            catalog_row['lc_key'],
+            force_refresh=False,
+            phase_view=phase_view,
+            user_tab_id=user_tab_id,
+        )
+    except Exception as exc:
+        logger.warning('lightcurve_discovery.open_handed_over_lightcurve: %s', exc)
+        outputs = {key: no_update for key in (
+            'fold_controls_style', 'fold_warning_style', 'user_tab_id', 'revision', 'period_val',
+            'epoch_val', 'mag_switch', 'fold_switch', 'plot_tab_disabled', 'active_tab',
+            'selected_perm', 'zoom', 'photometry_choice',
+        )}
+        outputs.update(
+            plot_alert_message=None,
+            fetch_spinner=None,
+            catalog_alert_message=status_alert(str(exc), 'warning'),
+        )
+        return outputs
+    logger.info('Discovery opened a handed-over light curve.')
+    return outputs
+
+
+# The handover link is used once: a reload must not replace the curve again. Dash does
+# not see history.replaceState, so the page is not rendered again.
+clientside_callback(
+    """
+    function(handover) {
+        if (handover) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('handover');
+            window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        }
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output('store_lc_discovery_clientside', 'data', allow_duplicate=True),
+    Input('store_lc_discovery_handover', 'data'),
+    prevent_initial_call='initial_duplicate',
+)
 
 
 @callback(
@@ -2427,32 +2549,39 @@ def download_lc_discovery_lightcurve(n_clicks, user_tab_id, table_format):
 @callback(
     Output('lc_discovery_download_full_button', 'disabled'),
     Input('store_lc_discovery_selected_key', 'data'),
+    Input('store_lc_discovery_photometry_choice', 'data'),
 )
-def toggle_lc_discovery_download_full_button(lc_key):
-    """Enables Download full when a catalogue row is highlighted.
+def toggle_lc_discovery_download_full_button(lc_key, photometry_choice):
+    """Enables Download full when a light curve is loaded or a catalogue row is highlighted.
 
     Args:
         lc_key (str, optional): Serialised fetch handle for the selected row.
+        photometry_choice (dict, optional): Loaded curve, with its ``lc_key``.
 
     Returns:
-        bool: ``True`` when no row is selected.
+        bool: ``True`` when there is nothing to download.
     """
-    return not lc_key
+    return not ((photometry_choice or {}).get('lc_key') or lc_key)
 
 
 @callback(
     Output('lc_discovery_download_full', 'data'),
     Input('lc_discovery_download_full_button', 'n_clicks'),
     State('store_lc_discovery_selected_key', 'data'),
+    State('store_lc_discovery_photometry_choice', 'data'),
     State('store_lc_discovery_user_tab_id', 'data'),
     prevent_initial_call=True,
 )
-def download_lc_discovery_full_votable(n_clicks, lc_key, user_tab_id):
+def download_lc_discovery_full_votable(n_clicks, lc_key, photometry_choice, user_tab_id):
     """Downloads the mission VOTable from ``fetch``, not the plotted ``CurveDash``.
+
+    The VOTable of the loaded curve, which may be one that another page handed over;
+    the highlighted catalogue row only when no curve is loaded.
 
     Args:
         n_clicks (int): Download full button click count.
         lc_key (str, optional): Serialised fetch handle for the selected row.
+        photometry_choice (dict, optional): Loaded curve, with its ``lc_key``.
         user_tab_id (str, optional): Session plot-store key for the filename stem.
 
     Returns:
@@ -2465,6 +2594,7 @@ def download_lc_discovery_full_votable(n_clicks, lc_key, user_tab_id):
         raise PreventUpdate
 
     try:
+        lc_key = (photometry_choice or {}).get('lc_key') or lc_key
         payload = fetch_discovery_votable_bytes(lc_key, force_refresh=False)
         if user_tab_id and has_cached_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id):
             lcd = CurveDash.from_serialized(

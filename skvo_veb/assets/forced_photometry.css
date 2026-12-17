@@ -1,0 +1,205 @@
+/* Forced photometry page: one token block; Python carries class names only. */
+
+:root {
+    --fp-text-sm: 0.75rem;
+    --fp-text-md: 0.85rem;
+    --fp-space-xs: 0.25rem;
+    --fp-space-sm: 0.5rem;
+    --fp-space-md: 0.75rem;
+    --fp-space-lg: 1rem;
+    --fp-radius: 0.3rem;
+    --fp-border: #ced4da;
+    --fp-caution: #8a4b00;
+    --fp-grid-height: clamp(14rem, 38vh, 22rem);
+    --fp-candidate: red;
+    --fp-path: #00e5ff;
+    /* Aladin takes its size in pixels (ALADIN_SIZE_PX in the page); its column matches it */
+    --fp-sky-width: 380px;
+}
+
+.fp-page {
+    font-size: var(--fp-text-md);
+    padding-top: var(--fp-space-lg);
+}
+
+.fp-page .form-control,
+.fp-page .form-select,
+.fp-page .btn {
+    font-size: var(--fp-text-md);
+}
+
+.fp-page-title {
+    font-size: 1.5rem;
+    margin-bottom: var(--fp-space-xs);
+}
+
+.fp-intro {
+    color: #6c757d;
+    margin-bottom: var(--fp-space-md);
+}
+
+.fp-tab-body {
+    padding-top: var(--fp-space-md);
+}
+
+/* Search | candidates | sky; one column on a narrow screen */
+.fp-main {
+    display: grid;
+    grid-template-columns: 15rem minmax(22rem, 1fr) var(--fp-sky-width);
+    gap: var(--fp-space-lg);
+    align-items: start;
+}
+
+.fp-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: var(--fp-space-lg);
+    margin-top: var(--fp-space-lg);
+    align-items: start;
+}
+
+@media (max-width: 1100px) {
+    .fp-main {
+        grid-template-columns: 1fr;
+    }
+}
+
+.fp-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--fp-space-sm);
+}
+
+.fp-side {
+    background: silver;
+    border-radius: var(--fp-radius);
+    padding: var(--fp-space-md);
+}
+
+.fp-box {
+    border: 1px solid var(--fp-border);
+    border-radius: var(--fp-radius);
+    padding: var(--fp-space-md);
+}
+
+.fp-box-title {
+    font-size: 1rem;
+    font-weight: 700;
+    margin: 0;
+}
+
+.fp-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--fp-space-xs);
+}
+
+.fp-label {
+    font-weight: 600;
+}
+
+.fp-help {
+    font-size: var(--fp-text-sm);
+    color: #555;
+}
+
+.fp-warn {
+    font-size: var(--fp-text-sm);
+    color: var(--fp-caution);
+}
+
+.fp-pair {
+    display: flex;
+    gap: var(--fp-space-sm);
+}
+
+.fp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--fp-space-sm);
+    align-items: center;
+}
+
+.fp-switch-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--fp-space-lg);
+}
+
+.fp-grid {
+    height: var(--fp-grid-height);
+    width: 100%;
+}
+
+.fp-notes {
+    font-size: var(--fp-text-sm);
+    margin: 0;
+    padding-left: var(--fp-space-lg);
+}
+
+.fp-notes:empty {
+    display: none;
+}
+
+.fp-chosen:not(:empty) {
+    border-left: 3px solid #00e5ff;
+    padding-left: var(--fp-space-sm);
+}
+
+.fp-summary {
+    font-size: var(--fp-text-sm);
+    background: #f6f6f6;
+    padding: var(--fp-space-sm);
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+/* Legend of the Aladin drawings */
+.fp-key {
+    display: inline-block;
+    width: 0.8rem;
+    height: 0.2rem;
+    vertical-align: middle;
+    margin-right: var(--fp-space-xs);
+}
+
+.fp-key-candidate {
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 1px solid var(--fp-candidate);
+}
+
+.fp-key-circle {
+    background: #fff;
+    border: 1px solid #999;
+    height: 0.4rem;
+}
+
+.fp-key-path {
+    background: var(--fp-path);
+}
+
+/* My requests */
+.fp-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--fp-space-md);
+    align-items: baseline;
+}
+
+.fp-state {
+    font-weight: 600;
+}
+
+.fp-state-finished {
+    color: #198754;
+}
+
+.fp-state-failed,
+.fp-state-unknown {
+    color: #dc3545;
+}
+
+.fp-results {
+    margin-bottom: 0;
+}

@@ -94,3 +94,22 @@ def test_fetch_discovery_votable_bytes_does_not_cache_failures(monkeypatch):
         fetch_discovery_votable_bytes("opaque-key")
     state["fail"] = False
     assert fetch_discovery_votable_bytes("opaque-key") == b"ok"
+
+
+def test_handover_is_read_from_the_cache_only(monkeypatch):
+    """A handed-over light curve never reaches ``fetch``: a bad id or an expired copy is a clear message."""
+    import skvo_veb.utils.lc_discovery_load as load_mod
+    from skvo_veb.utils.lc_discovery_load import handover_catalog_row, store_handover_votable
+
+    def _never(*_args, **_kwargs):
+        raise AssertionError("fetch must not be called for a handover")
+
+    monkeypatch.setattr(load_mod, "fetch", _never)
+    handover_id = store_handover_votable(b"<VOTABLE/>", {"object_name": "BT Com", "filter_name": "ATLAS cyan"})
+    row = handover_catalog_row(handover_id)
+    assert row["object_name"] == "BT Com"
+    assert fetch_discovery_votable_bytes(row["lc_key"], force_refresh=True) == b"<VOTABLE/>"
+    with pytest.raises(PipeException, match="damaged"):
+        handover_catalog_row("../lc_discovery_votable_anything")
+    with pytest.raises(PipeException, match="24 hours"):
+        handover_catalog_row("00000000-0000-4000-8000-000000000000")

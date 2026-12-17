@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import uuid
 from importlib.metadata import version as _package_version
 
 from lc_discovery import fetch
@@ -30,6 +31,9 @@ from volightcurve.time_reference import time_offset_to_absolute_jd
 logger = logging.getLogger(__name__)
 
 _VOTABLE_CACHE_EXPIRE_SECONDS = 86400
+# A light curve that another page hands over to Discovery has no archive to fetch it
+# from again: its key names only the copy in the shared cache.
+_HANDOVER_PREFIX = 'handover:'
 
 
 def catalog_row_for_lc_key(row_data: list[dict] | None, lc_key: str | None) -> dict | None:
@@ -96,6 +100,65 @@ def _votable_cache_key(lc_key: str) -> str:
     return f"lc_discovery_votable_{_package_version('lc-discovery')}_{digest}"
 
 
+def handover_lc_key(handover_id: str) -> str | None:
+    """Returns the ``lc_key`` of a handed-over light curve, or ``None`` for a bad id.
+
+    Only a UUID is accepted, so a link cannot name any other cache entry.
+
+    Args:
+        handover_id (str): Id from the link to Discovery.
+
+    Returns:
+        str | None: Key for ``fetch_discovery_votable_bytes``.
+    """
+    try:
+        return _HANDOVER_PREFIX + str(uuid.UUID(str(handover_id)))
+    except ValueError:
+        return None
+
+
+def store_handover_votable(payload: bytes, row: dict) -> str:
+    """Keeps a VOTable in the shared cache for Discovery, for 24 hours.
+
+    Args:
+        payload (bytes): VOTable of one light curve.
+        row (dict): Catalogue fields of it for Discovery: ``object_name``,
+            ``filter_name``, ``ra_deg`` and ``dec_deg``.
+
+    Returns:
+        str: Id for the link ``/lc_discovery?handover=<id>``.
+    """
+    handover_id = str(uuid.uuid4())
+    cache_key = _votable_cache_key(handover_lc_key(handover_id))
+    cache = get_lc_user_cache()
+    cache.set(cache_key, bytes(payload), expire=_VOTABLE_CACHE_EXPIRE_SECONDS)
+    cache.set(f'{cache_key}_row', dict(row), expire=_VOTABLE_CACHE_EXPIRE_SECONDS)
+    logger.info('Discovery handover stored id=%s nbytes=%s', handover_id, len(payload))
+    return handover_id
+
+
+def handover_catalog_row(handover_id: str) -> dict:
+    """Returns the catalogue row of a handed-over light curve, with its ``lc_key``.
+
+    Args:
+        handover_id (str): Id from the link to Discovery.
+
+    Returns:
+        dict: Row for ``curvedash_with_choice``.
+
+    Raises:
+        PipeException: When the id is not valid or the light curve has expired.
+    """
+    lc_key = handover_lc_key(handover_id)
+    if lc_key is None:
+        raise PipeException('The link to Discovery is damaged.')
+    row = get_lc_user_cache().get(f'{_votable_cache_key(lc_key)}_row', default=None)
+    if row is None:
+        fetch_discovery_votable_bytes(lc_key)  # raises the message about the 24 hours
+        row = {}
+    return {**row, 'lc_key': lc_key}
+
+
 def fetch_discovery_votable_bytes(
     lc_key: str,
     *,
@@ -116,14 +179,26 @@ def fetch_discovery_votable_bytes(
     Returns:
         bytes: VOTable payload.
 
+    A handed-over light curve (``handover_lc_key``) is read from the cache only,
+    also with ``force_refresh``: there is no archive to fetch it from again.
+
     Raises:
-        PipeException: When the key is missing or fetch fails.
+        PipeException: When the key is missing, fetch fails, or a handed-over
+            light curve has expired.
     """
     if not lc_key:
         raise PipeException('Select a catalogue row before loading.')
 
     cache = get_lc_user_cache()
     cache_key = _votable_cache_key(lc_key)
+    if lc_key.startswith(_HANDOVER_PREFIX):
+        cached = cache.get(cache_key, default=None)
+        if cached is None:
+            raise PipeException(
+                'This light curve is no longer on the server (it is kept for 24 hours). '
+                'Send it to Discovery again from the page where it was made.'
+            )
+        return cached
     if not force_refresh:
         cached = cache.get(cache_key, default=None)
         if cached is not None:

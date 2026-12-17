@@ -29,7 +29,16 @@ _CONNECTIVITY_MESSAGE_HINTS = (
     "errno 101",
     "errno 110",
     "errno 111",
+    # Sesame through astropy: "Request took longer than the allowed 10.0 seconds"
+    "took longer than the allowed",
+    # Simbad TAP through pyvo when the service answers 404: "Unable to access the
+    # capabilities endpoint at: ... 404 Not Found"
+    "unable to access the capabilities endpoint",
 )
+
+
+class SimbadUnreachableError(PipeException):
+    """Simbad and Sesame could not be reached, so it is unknown whether the name exists."""
 
 
 @dataclass(frozen=True)
@@ -157,10 +166,11 @@ def _raise_simbad_resolution_failure(
         last_error (BaseException, optional): Final exception from Sesame fallback.
 
     Raises:
-        PipeException: When Simbad/Sesame resolution cannot complete.
+        SimbadUnreachableError: When Simbad and Sesame could not be reached.
+        PipeException: When the name was not found.
     """
     if connectivity_errors:
-        raise PipeException(
+        raise SimbadUnreachableError(
             f"Cannot reach Simbad or Sesame to resolve '{query}'. "
             "Check your network connection and try again."
         ) from (last_error or connectivity_errors[-1])
@@ -180,8 +190,8 @@ def resolve_simbad_name(name: str) -> SimbadResolveResult:
         SimbadResolveResult: Main id, identifier list, and ICRS coordinates.
 
     Raises:
-        PipeException: When the name is empty, the archive is unreachable, or the
-            name cannot be resolved.
+        SimbadUnreachableError: When Simbad and Sesame could not be reached.
+        PipeException: When the name is empty or cannot be resolved.
     """
     query = str(name or "").strip()
     if not query:

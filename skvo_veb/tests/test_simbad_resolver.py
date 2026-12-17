@@ -17,6 +17,15 @@ def test_is_connectivity_error_recognises_connection_failures():
     assert _is_connectivity_error(ConnectionError("Connection refused"))
     assert _is_connectivity_error(TimeoutError("timed out"))
     assert _is_connectivity_error(OSError("Network is unreachable"))
+    # Seen on 2026-12-17 while Simbad was down; they were reported as "not found".
+    assert _is_connectivity_error(ValueError(
+        "Unable to access the capabilities endpoint at:\n"
+        "- https://simbad.cds.unistra.fr/simbad/sim-tap/capabilities: 404 Not Found"
+    ))
+    assert _is_connectivity_error(ValueError(
+        "All Sesame queries failed. https://cds.unistra.fr/cgi-bin/nph-sesame/SNV?x: "
+        "Request took longer than the allowed 10.0 seconds"
+    ))
 
 
 def test_is_connectivity_error_does_not_flag_unknown_object_messages():
