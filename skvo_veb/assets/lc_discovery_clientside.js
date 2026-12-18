@@ -402,3 +402,13 @@ window.dash_clientside = Object.assign({}, window.dash_clientside, {
         },
     },
 });
+
+
+// The "?" after a plugin name sits inside the radio label: a click on it opens its
+// description but must not select the plugin. preventDefault stops the label from
+// checking the radio; the popover still gets the click.
+document.addEventListener('click', function (event) {
+    if (event.target && event.target.closest && event.target.closest('.lc-plugin-help')) {
+        event.preventDefault();
+    }
+}, true);

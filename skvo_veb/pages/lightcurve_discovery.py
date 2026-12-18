@@ -11,7 +11,7 @@ import aladin_lite_react_component
 import dash_ag_grid as dag
 import dash_bootstrap_components as dbc
 import numpy as np
-from dash import Input, Output, State, callback, clientside_callback, ctx, dash, dcc, html, no_update, register_page, set_props
+from dash import ALL, Input, Output, State, callback, clientside_callback, ctx, dash, dcc, html, no_update, register_page, set_props
 from dash.dependencies import ClientsideFunction
 from dash.exceptions import PreventUpdate
 
@@ -229,15 +229,62 @@ def _mission_radio_options(verdicts: dict | None = None):
     """
     options = []
     for mission in list_missions():
-        status, reason = (verdicts or {}).get(mission.mission_id) or ('none', None)
+        status = ((verdicts or {}).get(mission.mission_id) or ('none',))[0]
         options.append({
             'label': html.Span(
-                [html.Span(className=f'lc-cov-dot lc-cov-{status}'), mission.display_name],
-                title=reason,
+                [
+                    html.Span(className=f'lc-cov-dot lc-cov-{status}'),
+                    mission.display_name,
+                    ' ',
+                    _plugin_help_button(mission),
+                ],
             ),
             'value': mission.mission_id,
         })
     return options
+
+
+def _plugin_help_button(mission):
+    """The ``?`` after a plugin name: its summary on hover, its description on click.
+
+    A click opens ``lc_discovery_plugin_modal`` (callback ``show_plugin_description``) and
+    does not select the plugin (``lc_discovery_clientside.js``).
+
+    Args:
+        mission: Descriptor from ``list_missions``.
+
+    Returns:
+        html.Strong: The button.
+    """
+    return html.Strong(
+        '?',
+        id={'type': 'lc-plugin-help', 'mission': mission.mission_id},
+        role='button',
+        tabIndex=0,
+        title=mission.summary,
+        className='lc-discovery-help-btn lc-plugin-help',
+        **{'aria-label': f'About {mission.display_name}'},
+    )
+
+
+def _plugin_description_body(mission):
+    """The summary and the description of a plugin, without the paragraph for agents.
+
+    Args:
+        mission: Descriptor from ``list_missions``.
+
+    Returns:
+        list: Dash components.
+    """
+    lines = [
+        line for line in mission.description.splitlines()
+        if line.strip()
+        and not line.startswith('Search row columns:')
+        and line.strip() != mission.summary.strip()
+    ]
+    return [html.P(mission.summary, className='mb-2')] + [
+        html.P(line, className='mb-1') for line in lines
+    ]
 
 
 def _coverage_key():
@@ -458,8 +505,8 @@ def _search_tools_panel():
             _coverage_key(),
             html.P(
                 'From the coverage each plugin declares, at the position only (not the cone); '
-                'no archive is asked. Green does not mean the star is there. Point at a plugin '
-                'name for the reason. The marks are also refreshed after each query.',
+                'no archive is asked. Green does not mean the star is there. The marks are also '
+                'refreshed after each query.',
                 className='mb-0 mt-1',
             ),
         ],
@@ -560,6 +607,17 @@ def _search_tools_panel():
             ),
             target_help_pop,
             radius_help_pop,
+            dbc.Modal(
+                [
+                    dbc.ModalHeader(dbc.ModalTitle(id='lc_discovery_plugin_modal_title')),
+                    dbc.ModalBody(id='lc_discovery_plugin_modal_body', className='lc-plugin-modal-body'),
+                ],
+                id='lc_discovery_plugin_modal',
+                is_open=False,
+                scrollable=True,
+                # Looks like the "?" popovers of the page (lc_discovery.css)
+                class_name='lc-plugin-modal',
+            ),
             time_min_help,
             time_max_help,
             _resolved_target_card(),
@@ -2819,3 +2877,22 @@ def show_lc_discovery_coverage(store):
         when = f", MJD {'…' if t0 is None else f'{t0:g}'} to {'…' if t1 is None else f'{t1:g}'}"
     note = f"Checked at {store.get('label') or 'the position'}{when}."
     return _mission_radio_options(store.get('verdicts')), note, None
+
+
+@callback(
+    Output('lc_discovery_plugin_modal', 'is_open'),
+    Output('lc_discovery_plugin_modal_title', 'children'),
+    Output('lc_discovery_plugin_modal_body', 'children'),
+    Input({'type': 'lc-plugin-help', 'mission': ALL}, 'n_clicks'),
+    prevent_initial_call=True,
+)
+def show_plugin_description(_clicks):
+    """Opens the description of the plugin whose ``?`` was clicked."""
+    triggered = ctx.triggered[0] if ctx.triggered else {}
+    if not triggered.get('value') or not isinstance(ctx.triggered_id, dict):
+        raise PreventUpdate  # the list was redrawn, nothing was clicked
+    missions = {mission.mission_id: mission for mission in list_missions()}
+    mission = missions.get(ctx.triggered_id.get('mission'))
+    if mission is None:
+        raise PreventUpdate
+    return True, mission.display_name, _plugin_description_body(mission)

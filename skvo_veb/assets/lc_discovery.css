@@ -479,3 +479,22 @@
     gap: var(--lc-discovery-space-md);
     margin-top: var(--lc-discovery-space-sm);
 }
+
+/* The plugin description window looks like the "?" popovers (.lc-discovery-help-popover) */
+.lc-plugin-modal .modal-dialog {
+    max-width: min(26rem, 92vw);
+}
+
+.lc-plugin-modal .modal-header {
+    padding: 0.5rem 1rem;
+    background-color: var(--bs-popover-header-bg, #f0f0f0);
+}
+
+.lc-plugin-modal .modal-title {
+    font-size: 1rem;
+}
+
+.lc-plugin-modal-body {
+    font-size: var(--lc-discovery-text-sm, 0.85rem);
+    line-height: 1.45;
+}
