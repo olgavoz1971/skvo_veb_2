@@ -57,7 +57,6 @@ from skvo_veb.utils.forced_photometry_page import (
     ticket_entry,
     tickets_file,
 )
-from skvo_veb.utils.lc_discovery_load import store_handover_votable
 from skvo_veb.utils.my_tools import PipeException
 from skvo_veb.utils.page_session import SESSION_STORE
 
@@ -73,6 +72,9 @@ register_page(
 )
 
 ALADIN_SIZE_PX = 380
+# Choices shown preselected on the form; lc_discovery itself has no defaults. ATLAS: reduced
+# images give the total flux, the usual choice for a variable star (docs/providers/atlas.md).
+OPTION_DEFAULTS = {('atlas', 'image_type'): 'reduced'}
 _HIDDEN, _SHOWN = {'display': 'none'}, {'display': 'block'}  # the search step line
 
 _SEARCH_LABELS = {
@@ -188,6 +190,7 @@ def _candidates_panel():
                 className='fp-grid ag-theme-balham',
             ),
             html.Div('Choose one row, or click a star in Aladin. No star is chosen for you.', className='fp-help'),
+            html.Div(id='fp_scope', className='fp-warn'),
             html.Ul(id='fp_notes', className='fp-notes'),
             html.Div(id='fp_chosen_card', className='fp-chosen'),
         ],
@@ -231,7 +234,7 @@ def _sky_panel():
 
 
 def _request_box(services):
-    """The service, its options (nothing chosen) and the time span."""
+    """The service, its options (preselected only where OPTION_DEFAULTS says) and the time span."""
     option_blocks = []
     for service in services.values():
         controls = [
@@ -240,7 +243,7 @@ def _request_box(services):
                 dbc.RadioItems(
                     id={'type': 'fp-opt', 'service': service.service_id, 'name': option.name},
                     options=[{'label': choice, 'value': choice} for choice in option.choices],
-                    value=None,
+                    value=OPTION_DEFAULTS.get((service.service_id, option.name)),
                 ),
                 option.description,
             )
@@ -409,7 +412,6 @@ def layout(**_query):
             dcc.Store(id='fp_store_tickets', storage_type='local'),
             dcc.Download(id='fp_download'),
             dcc.Download(id='fp_download_tickets'),
-            dcc.Location(id='fp_location', refresh='callback-nav'),
         ],
         fluid=True,
         className='fp-page',
@@ -475,6 +477,7 @@ def fill_object_name(found):
     Output('fp_candidates', 'rowData'),
     Output('fp_candidates', 'selectedRows'),
     Output('fp_notes', 'children'),
+    Output('fp_scope', 'children'),
     Output('fp_aladin', 'stars'),
     Output('fp_aladin', 'target'),
     Output('fp_aladin', 'fov'),
@@ -489,7 +492,9 @@ def show_candidates(found, chosen):
     selected = [row for row in rows if chosen and row['source_id'] == chosen['source_id']]
     target, fov = search_view(found)
     notes = [html.Li(note) for note in found['notes']]
-    return rows, selected, notes, aladin_stars(rows), target or no_update, fov or no_update
+    return (
+        rows, selected, notes, found.get('scope', ''), aladin_stars(rows), target or no_update, fov or no_update
+    )
 
 
 @callback(
@@ -672,17 +677,18 @@ def _results_table(entry):
     for item in entry['results']:
         index = f"{entry['id']}|{item['filter']}"
         good = '' if item.get('n_good') is None else str(item['n_good'])
-        actions = html.Div(
-            [
-                dcc.ConfirmDialogProvider(
-                    dbc.Button('Send to Discovery', color='primary', size='sm'),
-                    id={'type': 'fp-to-discovery', 'index': index},
-                    message='This replaces the light curve now open on the Discovery page. Continue?',
-                ),
-                _button('Download VOTable', 'fp-download', index),
-            ],
-            className='fp-actions',
-        )
+        if item.get('handover'):
+            discovery = dbc.Button(
+                'Open in Discovery',
+                href=get_relative_path(f"/lc_discovery?handover={item['handover']}"),
+                target='_blank',
+                external_link=True,
+                color='primary',
+                size='sm',
+            )
+        else:  # a result kept before links existed
+            discovery = html.Span('Press "Get result" again to open it in Discovery.', className='fp-help')
+        actions = html.Div([discovery, _button('Download VOTable', 'fp-download', index)], className='fp-actions')
         body.append(html.Tr([html.Td(item['filter']), html.Td(item['n_points']), html.Td(good), html.Td(actions)]))
     return dbc.Table([html.Thead(header), html.Tbody(body)], size='sm', className='fp-results')
 
@@ -788,7 +794,7 @@ def act_on_request(_check, _result, _forget, _delete, _check_all, entries, login
                 entry['state'], entry['message'] = answer.state.value, answer.message
             elif kind == 'fp-result':
                 answer = result(entry['ticket'], credentials=login)
-                entry['results'] = [keep_result(entry['ticket'], curve) for curve in answer.light_curves]
+                entry['results'] = [keep_result(entry, curve) for curve in answer.light_curves]
                 entry['notes'] = list(answer.notes)
             elif kind == 'fp-delete':
                 delete(entry['ticket'], credentials=login)
@@ -814,34 +820,6 @@ def _entry_and_filter(entries, index):
 
 
 @callback(
-    Output('fp_location', 'href'),
-    Output('fp_list_alert', 'children', allow_duplicate=True),
-    Input({'type': 'fp-to-discovery', 'index': ALL}, 'submit_n_clicks'),
-    State('fp_store_tickets', 'data'),
-    prevent_initial_call=True,
-)
-def send_to_discovery(_clicks, entries):
-    """Hands one light curve over to the Discovery page, which opens it on its Lightcurve tab."""
-    if not _clicked():
-        raise PreventUpdate
-    entry, filter_name = _entry_and_filter(entries, ctx.triggered_id['index'])
-    try:
-        payload = kept_result(entry['ticket'], filter_name)
-    except PipeException as exc:
-        return no_update, status_alert(str(exc), 'warning')
-    handover_id = store_handover_votable(
-        payload,
-        {
-            'object_name': entry['star'],
-            'filter_name': f"{entry['service'].split()[0]} {filter_name}",
-            'ra_deg': entry.get('ra_deg'),
-            'dec_deg': entry.get('dec_deg'),
-        },
-    )
-    return get_relative_path(f'/lc_discovery?handover={handover_id}'), None
-
-
-@callback(
     Output('fp_download', 'data'),
     Output('fp_list_alert', 'children', allow_duplicate=True),
     Input({'type': 'fp-download', 'index': ALL}, 'n_clicks'),
@@ -853,8 +831,9 @@ def download_light_curve(_clicks, entries):
     if not _clicked():
         raise PreventUpdate
     entry, filter_name = _entry_and_filter(entries, ctx.triggered_id['index'])
+    item = next((result for result in entry.get('results', []) if result['filter'] == filter_name), {})
     try:
-        payload = kept_result(entry['ticket'], filter_name)
+        payload = kept_result(item)
     except PipeException as exc:
         return no_update, status_alert(str(exc), 'warning')
     return dcc.send_bytes(payload, result_filename(entry, filter_name)), None

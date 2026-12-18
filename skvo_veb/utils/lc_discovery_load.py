@@ -196,7 +196,7 @@ def fetch_discovery_votable_bytes(
         if cached is None:
             raise PipeException(
                 'This light curve is no longer on the server (it is kept for 24 hours). '
-                'Send it to Discovery again from the page where it was made.'
+                'Open it again from the page where it was made.'
             )
         return cached
     if not force_refresh:

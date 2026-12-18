@@ -35,7 +35,11 @@ from lc_discovery.simbad import SimbadResolveResult as DiscoverySimbadResult
 from lc_discovery.vsx import VsxNotResolvedError, resolve_vsx
 
 from skvo_veb.utils.coord import parse_coord_to_skycoord
-from skvo_veb.utils.lc_session_cache import get_lc_user_cache
+from skvo_veb.utils.lc_discovery_load import (
+    fetch_discovery_votable_bytes,
+    handover_lc_key,
+    store_handover_votable,
+)
 from skvo_veb.utils.my_tools import PipeException, sanitize_filename
 from skvo_veb.utils.simbad_resolver import SimbadUnreachableError, resolve_simbad_name
 
@@ -54,7 +58,6 @@ _CANDIDATE_COLUMNS = (
     'source_id', 'distance_arcsec', 'ra', 'dec', 'ref_epoch', 'pmra', 'pmdec', 'g_mag',
     'fits_hint', 'neighbours', 'brightest_neighbour_g_mag',
 )
-_RESULT_EXPIRE_SECONDS = 86400
 TICKETS_FILE_KEY = 'forced_photometry_tickets'
 
 
@@ -194,10 +197,48 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
     return {
         'rows': rows,
         'notes': [str(note) for note in table.meta.get('notes', [])],
+        'scope': scope_text(rows, radius),
         'object_name': object_name,
         'centre': centre,
         'radius_arcsec': radius,
     }
+
+
+def scope_text(rows: Sequence[Mapping], radius_arcsec: float) -> str:
+    """Says which stars may be missing from the list, and how to see them.
+
+    A star found by its Gaia id (typed, or given by Simbad or VSX) has no distance from a
+    searched position: then the stars around it are not listed. After a search around a
+    position, the neighbour counts of ``lc_discovery`` show stars within 6″ of a listed
+    star that are not in the list (outside the radius, or removed by the G range).
+
+    Args:
+        rows (Sequence[Mapping]): Rows of ``candidate_rows``.
+        radius_arcsec (float): Radius of the search.
+
+    Returns:
+        str: The explanation, or an empty text when nothing is missing.
+    """
+    if not rows:
+        return ''
+    if all(row.get('distance_arcsec') is None for row in rows):
+        which = 'this star is' if len(rows) == 1 else 'these stars are'
+        return (
+            f'Found by its Gaia id, so only {which} listed, not the stars around it. '
+            f"To see them, search by position {rows[0]['ra']!r} {rows[0]['dec']!r} "
+            '(Gaia DR4, epoch 2017.5), with a G range if you wish.'
+        )
+    # Each listed star counts the others too, so at most len(rows) - 1 of its neighbours are listed.
+    missing = max((row.get('neighbours') or 0) - (len(rows) - 1) for row in rows)
+    if missing <= 0:
+        return ''
+    farthest = max(row['distance_arcsec'] for row in rows if row.get('distance_arcsec') is not None)
+    return (
+        f'Searched within {radius_arcsec:g}″. At least {missing} more Gaia DR4 star(s) lie within '
+        f'{NEIGHBOUR_CIRCLE_ARCSEC:g}″ of a listed star but are not listed (outside the radius, or '
+        f'outside the G range). A radius of {math.ceil(farthest + NEIGHBOUR_CIRCLE_ARCSEC):g}″ '
+        'without a G range should list them.'
+    )
 
 
 def _plain(value):
@@ -510,12 +551,6 @@ def entries_from_file(content: bytes, known: Sequence[Mapping]) -> tuple[list[di
 # --- results ----------------------------------------------------------------------------
 
 
-def _result_key(ticket: str, filter_name: str) -> str:
-    """Cache key of one light curve of a result. The data are public; the key holds no login."""
-    digest = hashlib.sha256(f'{ticket}\n{filter_name}'.encode('utf-8')).hexdigest()
-    return f'forced_photometry_result_{digest}'
-
-
 def good_points(votable: bytes) -> int | None:
     """Number of points with ``quality_flag`` 0, or ``None`` when the table has no such column."""
     table = parse_single_table(io.BytesIO(votable)).to_table()
@@ -524,30 +559,53 @@ def good_points(votable: bytes) -> int | None:
     return int(np.sum(np.ma.filled(table['quality_flag'], 1) == 0))
 
 
-def keep_result(ticket: str, curve: ForcedLightCurve) -> dict:
+def keep_result(entry: Mapping, curve: ForcedLightCurve) -> dict:
     """Keeps one light curve on the server for 24 hours and describes it for the list.
 
+    It is kept as a Discovery handover, so a plain link opens it on Discovery in a new
+    browser tab, and the download reads the same copy.
+
     Args:
-        ticket (str): Ticket of the task.
+        entry (Mapping): Entry of "My requests" the result belongs to.
         curve (ForcedLightCurve): One light curve of the result.
 
     Returns:
-        dict: ``filter``, ``n_points`` and ``n_good`` (``None`` when unknown).
+        dict: ``filter``, ``n_points``, ``n_good`` (``None`` when unknown) and ``handover``
+        (id for ``/lc_discovery?handover=<id>``).
     """
-    get_lc_user_cache().set(_result_key(ticket, curve.filter_name), curve.votable, expire=_RESULT_EXPIRE_SECONDS)
-    return {'filter': curve.filter_name, 'n_points': curve.n_points, 'n_good': good_points(curve.votable)}
+    handover = store_handover_votable(
+        curve.votable,
+        {
+            'object_name': entry['star'],
+            'filter_name': f"{entry['service'].split()[0]} {curve.filter_name}",
+            'ra_deg': entry.get('ra_deg'),
+            'dec_deg': entry.get('dec_deg'),
+        },
+    )
+    return {
+        'filter': curve.filter_name,
+        'n_points': curve.n_points,
+        'n_good': good_points(curve.votable),
+        'handover': handover,
+    }
 
 
-def kept_result(ticket: str, filter_name: str) -> bytes:
+def kept_result(item: Mapping) -> bytes:
     """Returns a light curve kept by ``keep_result``.
+
+    Args:
+        item (Mapping): One result of an entry.
 
     Raises:
         PipeException: When it is no longer on the server.
     """
-    payload = get_lc_user_cache().get(_result_key(ticket, filter_name), default=None)
-    if payload is None:
-        raise PipeException('This light curve is no longer on the server. Press "Get result" again.')
-    return bytes(payload)
+    lc_key = handover_lc_key(item.get('handover') or '')
+    try:
+        if lc_key is None:
+            raise PipeException('not kept')
+        return fetch_discovery_votable_bytes(lc_key)
+    except PipeException as exc:
+        raise PipeException('This light curve is no longer on the server. Press "Get result" again.') from exc
 
 
 def result_filename(entry: Mapping, filter_name: str) -> str:
