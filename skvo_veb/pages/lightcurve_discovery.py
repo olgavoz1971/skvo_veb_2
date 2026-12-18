@@ -551,10 +551,9 @@ def _search_tools_panel():
             ),
         ],
 
-        lg=2,
-        md=3,
-        sm=4,
         xs=12,
+        # A fixed width (CSS), so the number and unit boxes never overlap.
+        class_name='lc-discovery-side',
         style={'padding': '10px', 'background': 'Silver', 'border-radius': '5px'},
         # lg=3,
         # md=4,
@@ -729,10 +728,8 @@ def _search_results_panel():
             html.Div(id='lc_discovery_catalog_alert'),
             catalog_help_pop,
         ],
-        lg=10,
-        md=9,
-        sm=8,
         xs=12,
+        class_name='lc-discovery-main',
     )
 
 def _discovery_empty_figure():
@@ -1001,10 +998,9 @@ def _lightcurve_tools_panel():
                 className='lc-discovery-photometry-spinner-row',
             ),
         ],
-        lg=2,
-        md=3,
-        sm=4,
         xs=12,
+        # A fixed width (CSS), so the number and unit boxes never overlap.
+        class_name='lc-discovery-side',
         style={'padding': '10px', 'background': 'Silver', 'border-radius': '5px'},
     )
 
@@ -1085,10 +1081,8 @@ def _lightcurve_graph_panel():
                 className='lc-discovery-plot-alert',
             ),
         ],
-        lg=10,
-        md=9,
-        sm=8,
         xs=12,
+        class_name='lc-discovery-main',
     )
         # lg=2,
         # md=3,
