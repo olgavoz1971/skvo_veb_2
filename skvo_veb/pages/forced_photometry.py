@@ -304,15 +304,24 @@ def _account_box(services):
                     id={'type': 'fp-cred', 'service': service.service_id, 'name': field.name},
                     type='password' if field.secret else 'text',
                     size='sm',
-                    autoComplete='off',
+                    autoComplete='current-password' if field.secret else 'username',
                     persistence=True,
                     persistence_type='session',
                 ),
             )
             for field in service.credential_fields
         ]
+        # Chrome offers to save a password when the page changes. In a form of its own, with a
+        # username field, it saves it under that name and not under the star name typed above.
+        # A service with a token only gets a hidden username: its display name.
+        if not any(not field.secret for field in service.credential_fields):
+            fields.insert(0, html.Div(
+                dcc.Input(type='text', value=service.display_name, autoComplete='username',
+                          readOnly=True),
+                hidden=True,
+            ))
         blocks.append(
-            html.Div(
+            dbc.Form(
                 [
                     html.H2(f'Your {service.display_name.split()[0]} account', className='fp-box-title'),
                     *fields,
