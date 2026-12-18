@@ -37,7 +37,6 @@ from skvo_veb.utils.lc_config import (
     display_epoch_offset,
 )
 from skvo_veb.utils.ephemeris_origin import NOTE_FILE, ephemeris_notes, epoch_is_converted
-from skvo_veb.utils.lc_discovery_layout import catalog_grid_width_px
 from volightcurve import add_ephemeris_params
 from skvo_veb.utils.lc_discovery_aladin import (
     aladin_fov_degrees,
@@ -159,8 +158,9 @@ LC_DISCOVERY_TIME_MAX_PLACEHOLDER_MJD = 'Latest MJD (optional)'
 _LC_DISCOVERY_CATALOG_HEADER_DEFAULT = 'Submit a query to list available lightcurves'
 _LC_DISCOVERY_SEARCH_STATUS_STYLE_HIDDEN = {'display': 'none'}
 _LC_DISCOVERY_SEARCH_STATUS_STYLE_VISIBLE = {'display': 'block'}
-_LC_DISCOVERY_ALADIN_WIDTH = 400
-_LC_DISCOVERY_ALADIN_HEIGHT = 400
+# The same size as on the Forced photometry page.
+_LC_DISCOVERY_ALADIN_WIDTH = 380
+_LC_DISCOVERY_ALADIN_HEIGHT = 380
 
 
 def _lc_discovery_aladin_placeholder(message: str):
@@ -670,7 +670,8 @@ def _search_results_panel():
                                     _default_mission_id()
                                 ),
                                 rowData=[],
-                                columnSize=None,
+                                # Columns stretch to fill the table, as on the Forced photometry page.
+                                columnSize='responsiveSizeToFit',
                                 defaultColDef=LC_DISCOVERY_CATALOG_DEFAULT_COL_DEF,
                                 dashGridOptions={
                                     'theme': 'themeBalham',
@@ -1059,10 +1060,14 @@ def _lightcurve_graph_panel():
                                     dbc.Button(
                                         'Delete selected',
                                         id='lc_discovery_delete_button',
+                                        size='sm',
+                                        style={'font-size': label_font_size},
                                     ),
                                     dbc.Button(
                                         'Unselect',
                                         id='lc_discovery_unselect_button',
+                                        size='sm',
+                                        style={'font-size': label_font_size},
                                     ),
                                 ],
                                 direction='horizontal',
@@ -1332,29 +1337,6 @@ def submit_catalog_search(
         row_data,
         outcome.to_store_dict(),
     )
-
-
-@callback(
-    Output('lc_discovery_catalog_grid_wrap', 'style'),
-    Input('lc_discovery_catalog_table', 'columnState'),
-)
-def fit_lc_discovery_catalog_grid_width(column_state):
-    """Caps the table box at the width of its visible columns.
-
-    Removes the blank strip right of the last column, so the Aladin applet sits
-    right after the table. Column widths are not changed.
-
-    Args:
-        column_state (list[dict], optional): AgGrid ``columnState``.
-
-    Returns:
-        dict: ``maxWidth`` style for the grid wrapper, or ``no_update`` while the
-        column state is empty.
-    """
-    width = catalog_grid_width_px(column_state)
-    if width is None:
-        return no_update
-    return {'maxWidth': f'{width}px'}
 
 
 @callback(

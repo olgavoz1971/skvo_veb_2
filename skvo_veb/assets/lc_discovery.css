@@ -18,9 +18,6 @@
     --lc-discovery-text-xs: 0.75rem;
     --lc-discovery-text-sm: 0.85rem;
     --lc-discovery-radius-sm: 0.25rem;
-    /* --lc-discovery-panel-height: clamp(20rem, 45vh, 30rem); */
-    --lc-discovery-panel-height: clamp(20rem, 400px, 30rem);    /* 400px as Aladin applet */
-    --lc-discovery-panel-height-compact: clamp(13.75rem, 38vh, 22.5rem);
     --lc-discovery-graph-height: clamp(17.5rem, 55vh, 35rem);
     --lc-discovery-card-max-height: clamp(5rem, 22vh, 10rem);
 }
@@ -216,20 +213,21 @@
     line-height: 1.45;
 }
 
-/* Table is as wide as its columns; Aladin sits immediately after it.
- * If the panel is too narrow for both, Aladin wraps underneath. */
+/* The table fills the space left of Aladin, its columns stretched to fit (as on the
+ * Forced photometry page). If the panel is too narrow for both, Aladin wraps underneath. */
 .lc-discovery-catalog-body-row {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: flex-start;
-    gap: 0;
+    gap: var(--lc-discovery-space-lg);
 }
 
 .lc-discovery-catalog-grid {
     flex: 1 1 28rem;
     min-width: 28rem;
-    height: var(--lc-discovery-panel-height);
+    /* As high as the Aladin applet: it is square, and its width is set on the row from the page */
+    height: var(--lc-discovery-aladin-width, 380px);
     min-height: 0;
     overflow-x: auto;
 }
@@ -237,8 +235,8 @@
 .lc-discovery-aladin-col {
     display: flex;
     flex-direction: column;
-    flex: 0 0 var(--lc-discovery-aladin-width, 400px);
-    width: var(--lc-discovery-aladin-width, 400px);
+    flex: 0 0 var(--lc-discovery-aladin-width, 380px);
+    width: var(--lc-discovery-aladin-width, 380px);
     max-width: 100%;
     gap: var(--lc-discovery-space-md);
     min-width: 0;
@@ -247,7 +245,7 @@
 .lc-discovery-aladin-wrap {
     width: 100%;
     max-width: 100%;
-    min-height: var(--lc-discovery-panel-height);
+    min-height: var(--lc-discovery-aladin-width, 380px); /* the applet is square */
     display: flex;
     justify-content: center;
     align-items: flex-start;
@@ -363,7 +361,6 @@
 
 @media (max-width: 575.98px) {
     .lc-discovery-page {
-        --lc-discovery-panel-height: var(--lc-discovery-panel-height-compact);
         --lc-discovery-graph-height: clamp(14rem, 45vh, 28rem);
         --lc-discovery-card-max-height: clamp(4.5rem, 18vh, 8rem);
     }
@@ -371,7 +368,6 @@
 
 @media (max-height: 720px) {
     .lc-discovery-page {
-        --lc-discovery-panel-height: clamp(11rem, 38vh, 22rem);
         --lc-discovery-graph-height: clamp(12rem, 42vh, 24rem);
         --lc-discovery-card-max-height: clamp(4rem, 16vh, 7rem);
     }
