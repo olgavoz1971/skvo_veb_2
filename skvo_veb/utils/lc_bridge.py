@@ -37,6 +37,7 @@ from skvo_veb.utils.lc_config import (
     is_votable_export_format,
     votable_binary_encoding,
 )
+from skvo_veb.utils.ephemeris_origin import ephemeris_notes, epoch_is_converted
 from skvo_veb.utils.lc_readiness import readiness_report
 from skvo_veb.utils.my_tools import PipeException, sanitize_filename
 from volightcurve import (
@@ -2761,6 +2762,13 @@ def _curvedash_to_export_volc(lcd) -> VOLightCurve:
         ),
         free_comments=free_comments,
     )
+    period_note, epoch_note = ephemeris_notes(lcd)
+    if period is not None and period_note:
+        volc.table.meta["period_note"] = period_note
+    if epoch is not None and epoch_note:
+        volc.table.meta["epoch_note"] = epoch_note
+    if epoch is not None and not epoch_is_converted(lcd):
+        volc.table.meta["epoch_converted"] = False
     if volc.timesys is not None:
         if envelope.get("refposition"):
             volc.timesys.refposition = str(envelope["refposition"])

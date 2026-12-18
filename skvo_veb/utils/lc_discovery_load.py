@@ -16,6 +16,10 @@ from importlib.metadata import version as _package_version
 
 from lc_discovery import fetch
 from skvo_veb.utils.curve_dash import CurveDash
+from skvo_veb.utils.ephemeris_origin import (
+    record_ephemeris_origin,
+    start_ephemeris_origin,
+)
 from skvo_veb.utils.lc_bridge import (
     ColumnChoice,
     choose_columns,
@@ -282,6 +286,14 @@ def apply_catalog_folding_hints(lcd: CurveDash, catalog_row: dict) -> None:
         lcd.period_unit = 'd'
     if epoch is not None:
         lcd.epoch = time_offset_to_absolute_jd(float(epoch), JD_TO_MJD)
+    mission = catalog_row.get('mission_id') or 'the mission'
+    note = f'From the search catalogue of {mission} (lc_discovery).'
+    record_ephemeris_origin(
+        lcd,
+        period_note=note if period is not None else None,
+        epoch_note=note if epoch is not None else None,
+        epoch_converted=False,
+    )
 
 
 def curvedash_with_choice(
@@ -333,6 +345,7 @@ def curvedash_with_choice(
         _volc_filename_from_catalog_row(catalog_row),
         choice=choice,
     )
+    start_ephemeris_origin(lcd)
     apply_catalog_folding_hints(lcd, catalog_row)
     return lcd, choice
 

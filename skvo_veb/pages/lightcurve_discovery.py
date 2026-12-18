@@ -36,7 +36,9 @@ from skvo_veb.utils.lc_config import (
     TIME_AXIS_MJD,
     display_epoch_offset,
 )
+from skvo_veb.utils.ephemeris_origin import NOTE_FILE, ephemeris_notes, epoch_is_converted
 from skvo_veb.utils.lc_discovery_layout import catalog_grid_width_px
+from volightcurve import add_ephemeris_params
 from skvo_veb.utils.lc_discovery_aladin import (
     aladin_fov_degrees,
     aladin_marker_name,
@@ -2564,6 +2566,29 @@ def toggle_lc_discovery_download_full_button(lc_key, photometry_choice):
     return not ((photometry_choice or {}).get('lc_key') or lc_key)
 
 
+def _with_ephemeris(payload: bytes, lcd: CurveDash) -> bytes:
+    """Adds the period and epoch of the loaded curve to the archive file, with their origin.
+
+    Values that come from the archive file itself are not added again.
+
+    Args:
+        payload (bytes): The VOTable of the archive.
+        lcd (CurveDash): The loaded curve, made from that file.
+
+    Returns:
+        bytes: The file with ``period`` and ``epoch`` PARAMs, otherwise unchanged.
+    """
+    period_note, epoch_note = ephemeris_notes(lcd)
+    period = lcd.period if period_note and period_note != NOTE_FILE else None
+    epoch = lcd.epoch if epoch_note and epoch_note != NOTE_FILE else None
+    if (lcd.period_unit or 'd') != 'd':
+        period = None
+    return add_ephemeris_params(
+        payload, period_days=period, epoch_jd=epoch, period_note=period_note, epoch_note=epoch_note,
+        epoch_converted=epoch_is_converted(lcd),
+    )
+
+
 @callback(
     Output('lc_discovery_download_full', 'data'),
     Input('lc_discovery_download_full_button', 'n_clicks'),
@@ -2594,13 +2619,16 @@ def download_lc_discovery_full_votable(n_clicks, lc_key, photometry_choice, user
         raise PreventUpdate
 
     try:
-        lc_key = (photometry_choice or {}).get('lc_key') or lc_key
+        loaded_key = (photometry_choice or {}).get('lc_key')
+        lc_key = loaded_key or lc_key
         payload = fetch_discovery_votable_bytes(lc_key, force_refresh=False)
         if user_tab_id and has_cached_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id):
             lcd = CurveDash.from_serialized(
                 read_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id)
             )
             outfile_base = discovery_export_basename(lcd)
+            if loaded_key:
+                payload = _with_ephemeris(payload, lcd)
         else:
             outfile_base = 'lc_discovery'
         outfile = f'{outfile_base}_orig.vot'

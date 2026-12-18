@@ -25,6 +25,7 @@ from lc_discovery.vsx import (
     vsx_separation_arcsec,
 )
 
+from skvo_veb.utils.ephemeris_origin import record_ephemeris_origin
 from skvo_veb.utils.lc_config import DEFAULT_EPOCH_JD
 from skvo_veb.utils.my_tools import PipeException
 
@@ -167,6 +168,19 @@ def apply_vsx_ephemeris(lcd, match: VsxStarMatch) -> dict:
         "epoch_time_system": "not stated by the VSX API (the VSX page labels it HJD); not converted",
         "retrieved_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    vsx_note = (
+        f"From AAVSO VSX: {star.name} (OID {star.oid}), {star.detail_url}, read "
+        f"{lcd.metadata[METADATA_KEY_EPHEMERIS_SOURCE]['retrieved_utc']}."
+    )
+    record_ephemeris_origin(
+        lcd,
+        period_note=vsx_note if star.period_days is not None else None,
+        epoch_note=(
+            f"{vsx_note} VSX states no time system for it (its page labels it HJD)."
+            if star.epoch_jd is not None else None
+        ),
+        epoch_converted=False,
+    )
     lcd.recalc_phase()
     return {
         "period": star.period_days,
