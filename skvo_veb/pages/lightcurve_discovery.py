@@ -79,7 +79,8 @@ from skvo_veb.utils.lc_discovery_search import (
     catalog_rows_for_aggrid,
     run_catalog_search_for_mission,
 )
-from skvo_veb.utils.lc_discovery_time_bounds import parse_discovery_time_bounds
+from skvo_veb.utils.lc_discovery_coverage import coverage_store, target_position
+from skvo_veb.utils.lc_discovery_time_bounds import DiscoveryTimeBounds, parse_discovery_time_bounds
 from skvo_veb.utils.lc_figure import _uirevision_key, format_timesys_axis_suffix
 from skvo_veb.utils.lc_processor.figures import empty_figure, figure_raw_with_trend
 from skvo_veb.utils.lc_processor.view import raw_labels, timescale_refposition
@@ -216,16 +217,35 @@ def _build_lc_discovery_aladin_view(row_data, search_metadata):
     )
 
 
-def _mission_radio_options():
-    """Builds mission radio options from the provider registry.
+def _mission_radio_options(verdicts: dict | None = None):
+    """Builds mission radio options from the provider registry, with coverage marks.
+
+    Args:
+        verdicts (dict, optional): ``mission_id`` to ``[status, reason]`` from the
+            coverage store; without it every mark is blank.
 
     Returns:
         list[dict]: Dash ``RadioItems`` options for registered missions.
     """
-    return [
-        {'label': mission.display_name, 'value': mission.mission_id}
-        for mission in list_missions()
-    ]
+    options = []
+    for mission in list_missions():
+        status, reason = (verdicts or {}).get(mission.mission_id) or ('none', None)
+        options.append({
+            'label': html.Span(
+                [html.Span(className=f'lc-cov-dot lc-cov-{status}'), mission.display_name],
+                title=reason,
+            ),
+            'value': mission.mission_id,
+        })
+    return options
+
+
+def _coverage_key():
+    """The key to the coverage marks, under the plugin list."""
+    return html.Div([
+        html.Span([html.Span(className=f'lc-cov-dot lc-cov-{status}'), text], className='lc-cov-key')
+        for status, text in (('inside', 'may have data'), ('outside', 'no data here'), ('unknown', 'cannot tell'))
+    ])
 
 
 def _default_mission_id():
@@ -430,6 +450,20 @@ def _search_tools_panel():
     )
     time_min_row, time_min_help = _time_bound_field_row('min')
     time_max_row, time_max_help = _time_bound_field_row('max')
+    coverage_help_btn, coverage_help_pop = _click_help(
+        'coverage',
+        'Coverage marks',
+        [
+            html.Div(id='lc_discovery_coverage_note', className='mb-1'),
+            _coverage_key(),
+            html.P(
+                'From the coverage each plugin declares, at the position only (not the cone); '
+                'no archive is asked. Green does not mean the star is there. Point at a plugin '
+                'name for the reason. The marks are also refreshed after each query.',
+                className='mb-0 mt-1',
+            ),
+        ],
+    )
     radius_help_btn, radius_help_pop = _click_help(
         'radius',
         'Search radius',
@@ -533,6 +567,24 @@ def _search_tools_panel():
             html.Details(
                 [
                     html.Summary('Data provider'),
+                    html.Div(
+                        [
+                            dbc.Button(
+                                'Check coverage',
+                                id='lc_discovery_coverage_button',
+                                size='sm',
+                                color='primary',
+                                style={'font-size': label_font_size},
+                            ),
+                            html.Span(coverage_help_btn),
+                        ],
+                        className='lc-cov-row',
+                        # Button and "?" on one line, whatever stylesheet the browser holds.
+                        style={'display': 'flex', 'alignItems': 'center', 'gap': '0.5rem',
+                               'flexWrap': 'nowrap', 'marginTop': '0.375rem'},
+                    ),
+                    html.Div(id='lc_discovery_coverage_error', className='lc-cov-note text-danger'),
+                    coverage_help_pop,
                     dcc.RadioItems(
                         id='lc_discovery_mission_switch',
                         options=_mission_radio_options(),
@@ -1148,6 +1200,7 @@ def layout(handover=None, **_query):
             dcc.Store(id='store_lc_discovery_selected_key', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_focus_source', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_resolved_target', **SESSION_STORE),
+            dcc.Store(id='store_lc_discovery_coverage', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_photometry_choice', **SESSION_STORE),
             dcc.Store(id='store_lc_discovery_selected_perm', data=[]),
             dcc.Store(id='store_lc_discovery_zoom'),
@@ -2700,3 +2753,69 @@ clientside_callback(
     prevent_initial_call=True,
 )
 
+
+
+@callback(
+    Output('store_lc_discovery_coverage', 'data', allow_duplicate=True),
+    Input('lc_discovery_coverage_button', 'n_clicks'),
+    State('lc_discovery_target_input', 'value'),
+    State('lc_discovery_time_min_input', 'value'),
+    State('lc_discovery_time_min_format_select', 'value'),
+    State('lc_discovery_time_max_input', 'value'),
+    State('lc_discovery_time_max_format_select', 'value'),
+    prevent_initial_call=True,
+)
+def check_lc_discovery_coverage(n_clicks, target, t_min, t_min_format, t_max, t_max_format):
+    """Marks the plugins that may have data at the Target position and in the time limits.
+
+    Returns:
+        dict: The coverage store; on error only ``error``, and the marks are cleared.
+    """
+    if not n_clicks:
+        raise PreventUpdate
+    try:
+        bounds = parse_discovery_time_bounds(t_min, t_min_format, t_max, t_max_format)
+        ra_deg, dec_deg, label = target_position(target)
+        return coverage_store(ra_deg, dec_deg, label, bounds)
+    except (PipeException, ImportError, ValueError) as exc:
+        logger.warning('lightcurve_discovery.check_lc_discovery_coverage: %s', exc)
+        return {'error': str(exc)}
+
+
+@callback(
+    Output('store_lc_discovery_coverage', 'data', allow_duplicate=True),
+    Input('store_lc_discovery_resolved_target', 'data'),
+    prevent_initial_call=True,
+)
+def coverage_after_query(search_metadata):
+    """Refreshes the marks after a query, at its centre and in its time limits."""
+    meta = search_metadata or {}
+    ra_deg, dec_deg = meta.get('centre_ra_deg'), meta.get('centre_dec_deg')
+    if ra_deg is None or dec_deg is None:
+        raise PreventUpdate
+    bounds = DiscoveryTimeBounds(meta.get('time_start_mjd'), meta.get('time_end_mjd'))
+    try:
+        return coverage_store(float(ra_deg), float(dec_deg), meta.get('user_target') or '', bounds)
+    except ImportError as exc:
+        logger.warning('lightcurve_discovery.coverage_after_query: %s', exc)
+        raise PreventUpdate
+
+
+@callback(
+    Output('lc_discovery_mission_switch', 'options'),
+    Output('lc_discovery_coverage_note', 'children'),
+    Output('lc_discovery_coverage_error', 'children'),
+    Input('store_lc_discovery_coverage', 'data'),
+)
+def show_lc_discovery_coverage(store):
+    """Draws the coverage marks next to the plugins; where they were checked goes in the ``?``."""
+    if not store:
+        return _mission_radio_options(), 'Not checked yet.', None
+    if store.get('error'):
+        return _mission_radio_options(), 'Not checked.', store['error']
+    when = ''
+    t0, t1 = store.get('time_start_mjd'), store.get('time_end_mjd')
+    if t0 is not None or t1 is not None:
+        when = f", MJD {'…' if t0 is None else f'{t0:g}'} to {'…' if t1 is None else f'{t1:g}'}"
+    note = f"Checked at {store.get('label') or 'the position'}{when}."
+    return _mission_radio_options(store.get('verdicts')), note, None

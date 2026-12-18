@@ -49,6 +49,7 @@ lightkurve~=2.5.0
 MarkupSafe==2.1.5
 matplotlib~=3.9.2
 memoization==0.4.0
+mocpy~=0.20.0  # coverage check on Lightcurve Discovery (lc_discovery extra "coverage")
 more-itertools==10.5.0
 multidict==6.1.0
 nest-asyncio==1.6.0
