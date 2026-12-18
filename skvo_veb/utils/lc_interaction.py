@@ -569,7 +569,8 @@ def perm_index_from_plot_point(point: dict, perm_index_by_row: list | None = Non
     point_id = point.get('id')
     if point_id is not None and point_id != '':
         try:
-            return int(np.asarray(point_id).item())
+            # A repeated point of an extended folded plot has the id "<perm>~1".
+            return int(str(np.asarray(point_id).item()).split('~')[0])
         except (TypeError, ValueError):
             pass
 

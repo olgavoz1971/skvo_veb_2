@@ -10,7 +10,7 @@ import uuid
 import aladin_lite_react_component
 import dash_ag_grid as dag
 import dash_bootstrap_components as dbc
-import plotly.express as px
+import numpy as np
 from dash import Input, Output, State, callback, clientside_callback, ctx, dash, dcc, html, no_update, register_page, set_props
 from dash.dependencies import ClientsideFunction
 from dash.exceptions import PreventUpdate
@@ -81,7 +81,9 @@ from skvo_veb.utils.lc_discovery_search import (
     run_catalog_search_for_mission,
 )
 from skvo_veb.utils.lc_discovery_time_bounds import parse_discovery_time_bounds
-from skvo_veb.utils.lc_figure import build_curvedash_scatter_figure, format_timesys_axis_suffix
+from skvo_veb.utils.lc_figure import _uirevision_key, format_timesys_axis_suffix
+from skvo_veb.utils.lc_processor.figures import empty_figure, figure_raw_with_trend
+from skvo_veb.utils.lc_processor.view import raw_labels, timescale_refposition
 from skvo_veb.utils.lc_interaction import (
     apply_zoom_store_to_figure,
     delete_rows_by_perm_indices,
@@ -733,24 +735,60 @@ def _search_results_panel():
     )
 
 def _discovery_empty_figure():
-    """Returns the initial empty lightcurve figure with lasso selection enabled.
+    """Returns the initial empty lightcurve figure (Lightcurve processor style), zoom on.
 
     Returns:
-        plotly.graph_objects.Figure: Empty scatter configured for Discovery plotting.
+        plotly.graph_objects.Figure: Empty axes.
     """
-    fig = px.scatter()
-    fig.update_traces(
-        selected={'marker': {'color': 'orange', 'size': 10}},
-        hoverinfo='none',
-        hovertemplate=None,
+    fig = empty_figure(xaxis_title='time', yaxis_title='flux')
+    fig.update_layout(dragmode='zoom', clickmode='event+select')
+    return fig
+
+
+def build_discovery_figure(lcd: CurveDash, *, phase_view: bool, time_axis_mode: str):
+    """Builds the Discovery plot with the Lightcurve processor figure.
+
+    Same markers, label colours and folded view (phase -0.25 to 1.25) as the
+    processor; no trend. The title names the star, band and mission.
+
+    Args:
+        lcd (CurveDash): Loaded light curve.
+        phase_view (bool): Fold with the current period and epoch.
+        time_axis_mode (str): ``mjd`` or ``date``.
+
+    Returns:
+        plotly.graph_objects.Figure: The figure; perm indices in ``customdata``.
+    """
+    invert_y = lcd.active_domain == DOMAIN_MAG
+    unit = (lcd.phot_unit or '').strip()
+    y_label = 'magnitude' if invert_y else 'flux'
+    if unit:
+        y_label = f'{y_label}, {unit}'
+    timescale, refposition = timescale_refposition(lcd)
+    phase = None
+    if phase_view:
+        phase = np.asarray(lcd.phase, dtype=float)
+    fig = figure_raw_with_trend(
+        np.asarray(lcd.jd, dtype=float),
+        np.asarray(lcd.phot, dtype=float),
+        None if lcd.phot_err is None else np.asarray(lcd.phot_err, dtype=float),
+        None,
+        y_label=y_label,
+        invert_y=invert_y,
+        show_errors=False,
+        uirevision=_uirevision_key(lcd, bool(phase_view), time_axis_mode),
+        display_epoch=DISPLAY_EPOCH_JD,
+        timescale=timescale,
+        refposition=refposition,
+        labels=raw_labels(lcd),
+        source_index=np.asarray(lcd.perm_index, dtype=int),
+        time_axis_mode=time_axis_mode,
+        phase=phase,
     )
     fig.update_layout(
-        xaxis={'title': 'time', 'tickformat': '.1f'},
-        yaxis_title='flux',
-        margin=dict(l=48, b=48, t=24, r=16),
-        dragmode='lasso',
-        clickmode='event+select',
-        autosize=True,
+        title=dict(text=build_curvedash_title(lcd), font=dict(size=13), x=0.01, y=0.98),
+        margin=dict(l=10, r=10, t=36, b=40),
+        dragmode='zoom',
     )
     return fig
 
@@ -989,7 +1027,11 @@ def _lightcurve_graph_panel():
                             'responsive': True,
                         },
                         className='lc-discovery-graph-wrap',
-                        style={'width': '100%'},
+                        responsive=True,
+                        # The height is given here: with responsive=True the Graph's own
+                        # style says height 100%, which beats the class, and Plotly then
+                        # draws 450 px high whatever the box is.
+                        style={'width': '100%', 'height': 'var(--lc-discovery-graph-height)'},
                     ),
                 ],
                 class_name='g-0',
@@ -1001,7 +1043,7 @@ def _lightcurve_graph_panel():
                         style={
                             'font-size': 14,
                             'font-family': 'courier',
-                            'marginTop': -10,
+                            'marginTop': 4,
                             'marginBottom': 10,
                         },
                     ),
@@ -2016,15 +2058,10 @@ def plot_lc_discovery_curve(_revision, time_axis_mode, user_tab_id, phase_view, 
     try:
         js_lightcurve = read_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id)
         lcd = CurveDash.from_serialized(js_lightcurve)
-        fig = build_curvedash_scatter_figure(
+        fig = build_discovery_figure(
             lcd,
-            title=build_curvedash_title(lcd),
-            display_epoch=DISPLAY_EPOCH_JD,
             phase_view=bool(phase_view),
             time_axis_mode=time_axis_mode or TIME_AXIS_MJD,
-            color_by_label=False,
-            dragmode='lasso',
-            highlight_from_selected_column=False,
         )
         apply_zoom_store_to_figure(
             fig,

@@ -100,6 +100,11 @@ _PLOT_FONT = dict(
     color="#000",
 )
 _PLOT_MARGIN = dict(l=10, r=10, t=20, b=40)
+# Folded plots show phase -0.25 .. 1.25: points near 0 and 1 are drawn twice, so a
+# minimum at phase 0 sits whole in the middle. The copy has the same perm_index in
+# customdata and the id "<perm>~1", so a click on either marks the same observation.
+FOLDED_PHASE_RANGE = (-0.25, 1.25)
+COPY_ID_SUFFIX = "~1"
 _PLOT_MARGIN_LEGEND = dict(l=10, r=140, t=20, b=40)
 
 
@@ -251,6 +256,7 @@ def _add_photometry_traces(
     show_errors: bool,
     default_name: str,
     horizontal_box_select: bool = False,
+    copy_mask: np.ndarray | None = None,
 ) -> bool:
     """Adds photometry markers, coloured by label when labels are present.
 
@@ -270,6 +276,8 @@ def _add_photometry_traces(
         default_name (str): Trace name for unlabelled points.
         horizontal_box_select (bool): GP-style horizontal strip selection
             (green selected, dim unselected) instead of orange cleaning marks.
+        copy_mask (numpy.ndarray | None): True for repeated points of an extended
+            folded plot; their ids get ``COPY_ID_SUFFIX``.
 
     Returns:
         bool: ``True`` if a legend should be shown.
@@ -306,6 +314,12 @@ def _add_photometry_traces(
             return
         err_slice = None if obs_err is None else np.asarray(obs_err)[mask]
         perm = np.asarray(src[mask], dtype=int)
+        ids = perm.astype(str).tolist()
+        if copy_mask is not None:
+            ids = [
+                f"{value}{COPY_ID_SUFFIX}" if is_copy else value
+                for value, is_copy in zip(ids, np.asarray(copy_mask, dtype=bool)[mask])
+            ]
         if horizontal_box_select:
             selected = {"marker": {"opacity": 1.0, "color": "green"}}
             unselected = {"marker": {"opacity": 0.7, "color": color}}
@@ -321,7 +335,7 @@ def _add_photometry_traces(
                 error_y=_error_y(err_slice, show_errors),
                 hoverinfo="none",
                 customdata=np.column_stack([perm]),
-                ids=perm.astype(str).tolist(),
+                ids=ids,
                 selected=selected,
                 unselected=unselected,
                 showlegend=in_legend,
@@ -735,6 +749,27 @@ def _plot_x_keeping_nans(times_jd, time_axis_mode: str, display_epoch: float):
     return x
 
 
+def extend_folded_phase(phase: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Repeats the points near phase 0 and 1 to fill ``FOLDED_PHASE_RANGE``.
+
+    Args:
+        phase (numpy.ndarray): Phase in [0, 1).
+
+    Returns:
+        tuple: Extended phase, the index of each point in the input, and a mask that
+        is True for the repeated points.
+    """
+    phase = np.asarray(phase, dtype=float)
+    low, high = FOLDED_PHASE_RANGE
+    index = np.arange(phase.size)
+    after = index[phase < high - 1.0]
+    before = index[phase >= low + 1.0]
+    order = np.concatenate([index, after, before])
+    shift = np.concatenate([np.zeros(phase.size), np.ones(after.size), -np.ones(before.size)])
+    copy_mask = np.concatenate([np.zeros(phase.size, bool), np.ones(after.size + before.size, bool)])
+    return phase[order] + shift, order, copy_mask
+
+
 def _figure_folded(
     phase: np.ndarray,
     y: np.ndarray,
@@ -751,6 +786,9 @@ def _figure_folded(
     null_line: bool = False,
 ) -> go.Figure:
     """Builds a phase-folded photometry figure with per-label colours.
+
+    The x axis shows ``FOLDED_PHASE_RANGE``; points near phase 0 and 1 are repeated
+    (``extend_folded_phase``).
 
     Args:
         phase (numpy.ndarray): Phase in [0, 1).
@@ -769,17 +807,22 @@ def _figure_folded(
     Returns:
         plotly.graph_objects.Figure: Folded plot.
     """
+    y = np.asarray(y, dtype=float)
+    src = np.arange(y.size, dtype=int) if source_index is None else np.asarray(source_index, dtype=int)
+    phase_ext, order, copy_mask = extend_folded_phase(phase)
     fig = go.Figure()
     show_legend = _add_photometry_traces(
         fig,
-        phase,
-        y,
-        err,
-        labels=labels,
-        source_index=source_index,
+        phase_ext,
+        y[order],
+        None if err is None else np.asarray(err, dtype=float)[order],
+        labels=None if labels is None else np.asarray(labels, dtype=object)[order],
+        source_index=src[order],
         show_errors=show_errors,
         default_name=default_name,
+        copy_mask=copy_mask,
     )
+    fig.update_xaxes(range=list(FOLDED_PHASE_RANGE))
     fig.update_layout(
         xaxis_title="Phase",
         yaxis_title=y_label,

@@ -27,7 +27,9 @@ window.dash_clientside = Object.assign({}, window.dash_clientside, {
                 return null;
             }
             const nested = Array.isArray(raw) ? raw[0] : raw;
-            const n = Number(nested);
+            // A repeated point of the extended folded plot has the id "<perm>~1".
+            const text = typeof nested === 'string' ? nested.split('~')[0] : nested;
+            const n = Number(text);
             return Number.isFinite(n) ? n : null;
         },
 
