@@ -52,7 +52,6 @@ from volightcurve import (
     DEFAULT_LABEL_UCD,
     is_mag_column,
     suggested_error_pairs,
-    write_vo_lightcurve,
 )
 from volightcurve.column_links import AMBIGUOUS as LINK_AMBIGUOUS
 from volightcurve.column_links import NONE as LINK_NONE
@@ -1232,60 +1231,6 @@ def _serialise_photcal_group(photdm, table_meta: dict | None = None) -> dict:
             meta[PHOTCAL_KEY_MAG_SYS] = photcal.mag_sys
 
     return meta
-
-
-def _photcal_group_to_votable_fields(photcal: dict | None, include_zero_points: bool = True) -> dict:
-    """Maps stored ``metadata['photcal']`` onto ``write_vo_lightcurve`` keyword arguments.
-
-    Args:
-        photcal (dict): Serialised photcal GROUP from CurveDash metadata.
-        include_zero_points (bool): When false, omit zero-point PARAM values.
-
-    Returns:
-        dict: Subset of ``write_vo_lightcurve`` kwargs derived from stored metadata.
-    """
-    photcal = photcal or {}
-    fields = {}
-
-    filter_id = photcal.get(PHOTCAL_KEY_FILTER_IDENTIFIER)
-    if filter_id:
-        fields["filter_identifier"] = filter_id
-
-    eff_wl = photcal.get(PHOTCAL_KEY_EFFECTIVE_WAVELENGTH)
-    if eff_wl is not None:
-        fields["effective_wavelength"] = float(eff_wl)
-        eff_wl_unit = photcal.get(PHOTCAL_KEY_EFFECTIVE_WAVELENGTH_UNIT)
-        if eff_wl_unit:
-            fields["effective_wavelength_unit"] = eff_wl_unit
-
-    filter_name = photcal.get(PHOTCAL_KEY_FILTER_NAME)
-    if filter_name:
-        fields["filter_name"] = filter_name
-
-    if include_zero_points:
-        zp_flux = photcal.get(PHOTCAL_KEY_ZP_FLUX)
-        zp_mag = photcal.get(PHOTCAL_KEY_ZP_MAG)
-        if zp_flux is not None and zp_mag is not None:
-            fields["zero_point_flux"] = float(zp_flux)
-            fields["zero_point_ref_mag"] = float(zp_mag)
-            # Internal ``None`` = dimensionless; ``write_vo_lightcurve`` applies wire.
-            fields["zero_point_flux_unit"] = to_internal(
-                photcal.get(PHOTCAL_KEY_ZP_FLUX_UNIT)
-            )
-            mag_sys = photcal.get(PHOTCAL_KEY_MAG_SYS)
-            if mag_sys:
-                fields["magnitude_system"] = mag_sys
-        else:
-            fields["zero_point_flux"] = None
-            fields["zero_point_ref_mag"] = None
-    else:
-        fields["zero_point_flux"] = None
-        fields["zero_point_ref_mag"] = None
-        mag_sys = photcal.get(PHOTCAL_KEY_MAG_SYS)
-        if mag_sys:
-            fields["magnitude_system"] = mag_sys
-
-    return fields
 
 
 def _extract_photcal_meta(volc: VOLightCurve, phot_col: str) -> dict:
@@ -2494,12 +2439,6 @@ def export_file_extension(table_format: str) -> str:
     return CurveDash.get_file_extension(table_format)
 
 
-_VOTABLE_EXPORT_BUILDERS = {
-    "tess": ("skvo_veb.utils.mission_config.tess", "build_archive_votable_kwargs"),
-    "cutout": ("skvo_veb.utils.mission_config.tess", "build_cutout_votable_kwargs"),
-}
-
-
 def _extract_vo_envelope_meta(volc: VOLightCurve, *, filename: str) -> dict:
     """Captures TIMESYS and VOTable envelope fields for later mission-blind export.
 
@@ -2562,130 +2501,6 @@ def _extract_vo_envelope_meta(volc: VOLightCurve, *, filename: str) -> dict:
             envelope["coosys_epoch"] = coosys.epoch
 
     return envelope
-
-
-def build_votable_kwargs_from_metadata(lcd) -> dict:
-    """Builds ``write_vo_lightcurve`` kwargs from ingested ``CurveDash`` metadata.
-
-    Used by mission-agnostic pages (e.g. Lightcurve Discovery) where fetch already
-    produced a VO-compliant product and export must not select a mission profile.
-
-    ``curvedash_to_table`` always serialises ``obs_time`` in Modified Julian Date
-    (MJD). The exported ``TIMESYS/@timeorigin`` is therefore always ``JD_TO_MJD``,
-    independent of the archive's native offset stored in
-    ``metadata['vo_envelope']['source_timeorigin']``.
-
-    Args:
-        lcd (CurveDash): Application lightcurve with ``metadata['photcal']`` and
-            ``metadata['vo_envelope']`` populated by ``volc_to_curvedash``.
-
-    Returns:
-        dict: Keyword arguments for ``write_vo_lightcurve``.
-
-    Raises:
-        PipeException: When the CurveDash cannot be serialised. A missing
-            ``photcal.filter_identifier`` is omitted, not rejected.
-    """
-    meta = lcd.metadata or {}
-    envelope = dict(meta.get(METADATA_KEY_VO_ENVELOPE) or {})
-    photcal = meta.get("photcal") or {}
-
-    filter_identifier = photcal.get(PHOTCAL_KEY_FILTER_IDENTIFIER) or None
-
-    include_zero_points = (
-        photcal.get(PHOTCAL_KEY_ZP_FLUX) is not None
-        and photcal.get(PHOTCAL_KEY_ZP_MAG) is not None
-    )
-    photcal_fields = _photcal_group_to_votable_fields(
-        photcal,
-        include_zero_points=include_zero_points,
-    )
-
-    table_name = envelope.get(VO_ENVELOPE_KEY_TABLE_NAME) or envelope.get(VO_ENVELOPE_KEY_LIGHTCURVE_TITLE)
-    if not table_name:
-        table_name = sanitize_filename(lcd.title or lcd.name or "lightcurve")
-
-    table_description = envelope.get(VO_ENVELOPE_KEY_TABLE_DESCRIPTION)
-    if table_description is not None:
-        table_description = str(table_description).strip() or None
-    votable_description = envelope.get(VO_ENVELOPE_KEY_VOTABLE_DESCRIPTION)
-    if votable_description is not None:
-        votable_description = str(votable_description).strip() or None
-    table_description = photometry_source_description(meta, table_description)
-
-    kwargs = {
-        "table_name": str(table_name),
-        "filter_identifier": filter_identifier,
-        "refposition": envelope.get("refposition"),
-        "timescale": envelope.get("timescale")
-        or (str(meta["timescale"]).upper() if meta.get("timescale") else None),
-        "timeorigin": JD_TO_MJD,
-        "table_description": table_description,
-        "votable_description": votable_description,
-        "infos": envelope.get(VO_ENVELOPE_KEY_INFOS) or None,
-        "ra": meta.get("ra"),
-        "dec": meta.get("dec"),
-        "period": meta.get("period"),
-        "epoch": export_absolute_jd_as_time_offset(
-            meta.get("epoch"),
-            timeorigin=JD_TO_MJD,
-        ),
-        **photcal_fields,
-    }
-
-    publication_id = envelope.get(VO_ENVELOPE_KEY_PUBLICATION_ID)
-    if publication_id:
-        kwargs["publication_id"] = str(publication_id)
-
-    creator = envelope.get("creator")
-    if creator:
-        kwargs["creator"] = creator
-
-    coosys_system = envelope.get("coosys_system")
-    if coosys_system:
-        kwargs["coosys_id"] = envelope.get("coosys_id") or "system"
-        kwargs["coosys_system"] = str(coosys_system)
-        if envelope.get("coosys_epoch") is not None:
-            kwargs["coosys_epoch"] = envelope["coosys_epoch"]
-
-    for key in ("facility_name", "instrument_name"):
-        if key in meta:
-            kwargs[key] = meta.get(key)
-        elif key in envelope:
-            kwargs[key] = envelope.get(key)
-
-    return kwargs
-
-
-def _votable_kwargs_for_profile(lcd, profile: str | None) -> dict:
-    """Resolves ``write_vo_lightcurve`` kwargs for a named or metadata export path.
-
-    Args:
-        lcd (CurveDash): Application lightcurve state container.
-        profile (str, optional): Legacy export profile name (``tess``, ``cutout``).
-            When ``None``, kwargs are assembled from ingested metadata.
-
-    Returns:
-        dict: Keyword arguments for ``write_vo_lightcurve``.
-
-    Raises:
-        PipeException: If ``profile`` is set but not registered.
-    """
-    if profile is None:
-        return build_votable_kwargs_from_metadata(lcd)
-
-    import importlib
-
-    spec = _VOTABLE_EXPORT_BUILDERS.get(profile)
-    if spec is None:
-        supported = ", ".join(sorted(_VOTABLE_EXPORT_BUILDERS))
-        raise PipeException(
-            f"Unsupported VOTable export profile '{profile}'. "
-            f"Supported profiles: {supported}."
-        )
-    module_name, func_name = spec
-    mod = importlib.import_module(module_name)
-    return getattr(mod, func_name)(lcd)
 
 
 def _curvedash_to_export_volc(lcd) -> VOLightCurve:

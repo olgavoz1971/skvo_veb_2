@@ -551,33 +551,3 @@ def apply_upload_cutout_metadata(lcd) -> None:
         lcd.metadata["photcal"] = {**instrument, **existing}
     else:
         lcd.metadata["photcal"] = {**existing, **instrument}
-
-
-def build_archive_votable_kwargs(lcd) -> dict:
-    """Legacy VOTable kwargs helper; prefers metadata already attached at build.
-
-    Args:
-        lcd (CurveDash): Application lightcurve with TESS metadata.
-
-    Returns:
-        dict: Keyword arguments for ``write_vo_lightcurve``.
-    """
-    attach_tess_archive_export_provenance(lcd)
-    from skvo_veb.utils.lc_bridge import build_votable_kwargs_from_metadata
-
-    return build_votable_kwargs_from_metadata(lcd)
-
-
-def build_cutout_votable_kwargs(lcd) -> dict:
-    """Legacy VOTable kwargs helper; prefers metadata already attached at enrich.
-
-    Args:
-        lcd (CurveDash): Cutout lightcurve with ``cutout_source`` and ``mask_mode`` metadata.
-
-    Returns:
-        dict: Keyword arguments for ``write_vo_lightcurve``.
-    """
-    attach_cutout_export_provenance(lcd)
-    from skvo_veb.utils.lc_bridge import build_votable_kwargs_from_metadata
-
-    return build_votable_kwargs_from_metadata(lcd)

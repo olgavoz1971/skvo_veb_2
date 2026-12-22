@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from skvo_veb.utils.lc_bridge import (
-    build_votable_kwargs_from_metadata,
     choose_columns,
     export_curvedash,
     list_photometry_candidates,
@@ -97,9 +96,11 @@ def test_select_options_label_has_unit_and_filter(volc):
 
 def test_export_description_keeps_the_source_text_and_ends_with_the_note(volc):
     """The source description comes first, unchanged; the processing note is last."""
+    from skvo_veb.utils.lc_bridge import _curvedash_to_export_volc
+
     lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
-    kwargs = build_votable_kwargs_from_metadata(lcd)
-    text = kwargs["table_description"]
+    envelope = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]  # the export path
+    text = envelope["table_description"]
     assert text.startswith("All registered flux and background columns")
     note = text[text.index("Processing note:"):]
     assert note.startswith("Processing note: this file holds one photometry series: column 'sap_flux'")
@@ -107,7 +108,7 @@ def test_export_description_keeps_the_source_text_and_ends_with_the_note(volc):
     # sap_bkg (instr.background) is not a label: a declared UCD is never taken as one.
     assert "not included: pdcsap_flux, pdcsap_flux_err, sap_bkg." in note
     assert note.rstrip().endswith("sap_bkg.")
-    assert "Processing note:" not in (kwargs.get("votable_description") or "")
+    assert "Processing note:" not in (envelope.get("votable_description") or "")
 
 
 def test_a_second_export_replaces_the_processing_note():
@@ -124,9 +125,11 @@ def test_a_second_export_replaces_the_processing_note():
 
 def test_export_description_for_default_column(volc):
     """The default column is described too."""
+    from skvo_veb.utils.lc_bridge import _curvedash_to_export_volc
+
     lcd = volc_to_curvedash(volc, "tess.vot")
-    kwargs = build_votable_kwargs_from_metadata(lcd)
-    assert "column 'pdcsap_flux'" in kwargs["table_description"]
+    envelope = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]  # the export path
+    assert "column 'pdcsap_flux'" in envelope["table_description"]
 
 
 def test_exported_votable_description_names_the_chosen_source_column(volc):

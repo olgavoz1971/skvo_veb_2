@@ -42,7 +42,6 @@ from skvo_veb.utils.curve_dash import CurveDash
 from skvo_veb.utils.lc_bridge import (
     _extract_photcal_meta,
     _serialise_photcal_group,
-    build_votable_kwargs_from_metadata,
     export_curvedash,
     ingest_lightcurve_file,
     volc_to_curvedash,
@@ -314,13 +313,6 @@ def _describe_export(lcd: CurveDash) -> None:
     Args:
         lcd (CurveDash): Application lightcurve container.
     """
-    try:
-        kwargs = build_votable_kwargs_from_metadata(lcd)
-    except Exception as exc:
-        print(f"\nbuild_votable_kwargs_from_metadata(lcd) FAILED: {exc}")
-        return
-
-    _json_block("build_votable_kwargs_from_metadata(lcd)", kwargs)
     try:
         exported = export_curvedash(lcd, VOTABLE_FORMAT_BINARY)
     except Exception as exc:
