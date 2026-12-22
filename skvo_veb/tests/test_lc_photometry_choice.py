@@ -158,3 +158,24 @@ def test_a_column_with_several_calibrations_gets_none_and_they_are_listed(volc):
     assert [item["identifier"] for item in not_used] == [None, "TEST/test.B/b"]
     note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
     assert "2 calibration(s)" in note and "TEST/test.B/b" in note and "none was used" in note
+
+
+def test_the_calibration_marked_main_is_used_and_the_others_are_warned_about(volc):
+    """Several calibrations, one marked main (meta.main, volightcurve conventions 5.18,
+    our experiment): the host stores it and warns; the export note names both."""
+    from skvo_veb.utils.lc_bridge import _curvedash_to_export_volc, calibration_message
+    from skvo_veb.utils.lc_config import PHOTCAL_KEY_ZP_MAG
+    from volightcurve import PhotCal, PhotDM
+
+    volc.calibrations["sap_flux"][0].photcal.identifier = "TEST/test.B/a"
+    volc.calibrations["sap_flux"].append(  # neutral test values, not a real band
+        PhotDM(photcal=PhotCal(zp_flux=1.0, zp_flux_unit="count/s", zp_mag=20.0,
+                               identifier="TEST/test.B/b", main=True))
+    )
+    lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
+    assert lcd.metadata["photcal"][PHOTCAL_KEY_ZP_MAG] == 20.0
+    message = calibration_message(lcd.metadata)
+    assert "2 calibrations" in message and "(TEST/test.B/b) is used" in message
+    assert "not used: TEST/test.B/a" in message
+    note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
+    assert "marks as main (TEST/test.B/b) is used" in note and "not kept: Pogson TEST/test.B/a" in note

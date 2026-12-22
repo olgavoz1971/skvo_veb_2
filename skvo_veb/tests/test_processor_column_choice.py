@@ -37,6 +37,8 @@ def page(tmp_path, monkeypatch):
         )
 
     module.trigger = trigger
+    module.props = {}  # set_props needs a Dash request; the values are kept here instead
+    monkeypatch.setattr(module, "set_props", lambda cid, value: module.props.setdefault(cid, value))
     yield module
     reset_lc_user_cache_for_tests()
 

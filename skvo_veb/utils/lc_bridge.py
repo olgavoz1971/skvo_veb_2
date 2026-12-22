@@ -1240,10 +1240,11 @@ def _stored_calibration(volc: VOLightCurve, column: str):
 
     ``CurveDash`` keeps one Pogson calibration per curve (its photcal record has no
     zero-point type). A column with exactly one ``Pogson`` calibration, or one with a
-    filter and no zero points, gives it. A
-    column with several calibrations, or with one of another type, gives none: the host
-    chooses nothing for the user (the annotation proposal, 3.3: the client chooses; a
-    provider's recommendation is an open issue). Those calibrations are listed instead.
+    filter and no zero points, gives it. A column with several calibrations gives the
+    one the file marks as main (``meta.main``, volightcurve conventions 5.18, our
+    experiment) when it is ``Pogson``; the others are listed, and the page warns
+    (``calibration_message``). Without such a mark it gives none: the host chooses
+    nothing for the user (the annotation proposal, 3.3: the client chooses).
 
     Args:
         volc (VOLightCurve): Parsed lightcurve container.
@@ -1262,11 +1263,18 @@ def _stored_calibration(volc: VOLightCurve, column: str):
         or photdms[0].photcal.zero_point.type_word == "Pogson"
     ):
         return photdms[0], []
+    records = volc.calibrations_of(column)
+    main = [
+        record for record in records
+        if record["main"] and record["zero_point_type"] == "Pogson"
+    ]
+    used = main[0]["photdm"] if len(photdms) > 1 and len(main) == 1 else None
     not_used = [
         {key: record[key] for key in ("zero_point_type", "identifier", "description")}
-        for record in volc.calibrations_of(column)
+        for record in records
+        if record["photdm"] is not used
     ]
-    return None, not_used
+    return used, not_used
 
 
 def _filter_names(volc: VOLightCurve, column: str) -> str:
@@ -1886,18 +1894,50 @@ def _photometry_source_meta(
         ``_stored_calibration``).
     """
     unit = volc.table[phot_col].unit
-    _, not_used = _stored_calibration(volc, phot_col)
+    used, not_used = _stored_calibration(volc, phot_col)
     kept_set = {str(c) for c in kept if c}
     return {
         "column": str(phot_col),
         "unit": str(unit) if unit is not None else "",
         "filter": _filter_names(volc, phot_col),
+        # Set only when the column has several calibrations and the main one was used.
+        "calibration_used": (
+            used.photcal.identifier or "unnamed"
+            if used is not None and not_used and used.photcal is not None
+            else ""
+        ),
         "calibrations_not_used": not_used,
         "error_column": str(err_col) if err_col else "",
         "error_derived": str(error_derived) if error_derived else "",
         "error_accepted": bool(error_accepted),
         "omitted_columns": [c for c in volc.table.colnames if c not in kept_set],
     }
+
+
+def calibration_message(meta: dict | None) -> str | None:
+    """Warns when the photometry column has several calibrations (``_stored_calibration``).
+
+    Args:
+        meta (dict, optional): ``CurveDash.metadata``.
+
+    Returns:
+        str or None: One or two sentences, or ``None`` when the column has at most one.
+    """
+    source = (meta or {}).get(METADATA_KEY_PHOTOMETRY_SOURCE) or {}
+    not_used = source.get("calibrations_not_used") or []
+    if not not_used:
+        return None
+    others = ", ".join(item.get("identifier") or "unnamed" for item in not_used)
+    column = source.get("column", "")
+    if source.get("calibration_used"):
+        return (
+            f"Column '{column}' has {len(not_used) + 1} calibrations. The one the file marks as "
+            f"main ({source['calibration_used']}) is used for conversions; not used: {others}."
+        )
+    return (
+        f"Column '{column}' has {len(not_used)} calibrations ({others}) and the file marks none "
+        "as main, so none is used: this column is not converted."
+    )
 
 
 def photometry_source_description(meta: dict, original: str | None) -> str | None:
@@ -1946,11 +1986,18 @@ def photometry_source_description(meta: dict, original: str | None) -> str | Non
             or "unnamed"
             for item in not_used
         )
-        note += (
-            f" The source product gives this column {len(not_used)} calibration(s) ({named}); "
-            "none was used, since this file keeps one Pogson calibration and the source "
-            "does not say which one to use."
-        )
+        if source.get("calibration_used"):
+            note += (
+                f" The source product gives this column {len(not_used) + 1} calibrations; the "
+                f"one it marks as main ({source['calibration_used']}) is used here, since this "
+                f"file keeps one Pogson calibration; not kept: {named}."
+            )
+        else:
+            note += (
+                f" The source product gives this column {len(not_used)} calibration(s) ({named}); "
+                "none was used, since this file keeps one Pogson calibration and the source "
+                "does not say which one to use."
+            )
     omitted = source.get("omitted_columns") or []
     if omitted:
         note += f" Other columns of the source product are not included: {', '.join(omitted)}."

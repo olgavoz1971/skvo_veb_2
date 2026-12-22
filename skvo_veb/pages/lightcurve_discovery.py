@@ -64,7 +64,7 @@ from skvo_veb.components.column_choice import (
     column_choice_payload,
     column_request,
 )
-from skvo_veb.utils.lc_bridge import column_choice_message
+from skvo_veb.utils.lc_bridge import calibration_message, column_choice_message
 from skvo_veb.utils.lc_config import METADATA_KEY_READINESS
 from skvo_veb.utils.lc_readiness import rows_skipped_message
 from skvo_veb.utils.lc_discovery_catalog_columns import (
@@ -1841,6 +1841,7 @@ def _load_curve_outputs(catalog_row, lc_key, *, force_refresh, phase_view, user_
         user_tab_id = generate_user_tab_id()
 
     write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
+    set_props(_COLUMN_IDS['calibration'], {'children': calibration_message(lcd.metadata)})
     return dict(
         plot_alert_message=_column_choice_alert(lcd, choice),
         fold_controls_style=fold_controls_style,
@@ -2513,6 +2514,7 @@ def change_lc_discovery_columns(photometry, time, label, _accept_clicks, stored,
         lcd.folded_view = previous.folded_view
         write_serialized_lc(LC_DISCOVERY_PAGE_NAMESPACE, user_tab_id, lcd.serialize())
         set_props('lc_discovery_plot_alert', {'children': _column_choice_alert(lcd, choice)})
+        set_props(_COLUMN_IDS['calibration'], {'children': calibration_message(lcd.metadata)})
         logger.info('Discovery columns changed to %s.', request)
         updated = {**stored, 'choice': column_choice_payload(choice)}
         return _bump_lc_revision(), updated, [], None, ''

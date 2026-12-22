@@ -26,6 +26,7 @@ from dash import (
     html,
     no_update,
     register_page,
+    set_props,
 )
 from dash.exceptions import PreventUpdate
 
@@ -61,6 +62,7 @@ from skvo_veb.utils.lc_export import (
     suggested_lc_export_stem,
     suggested_rough_toms_export_stem,
 )
+from skvo_veb.utils.lc_bridge import calibration_message
 from skvo_veb.utils.lc_bridge import (
     export_curvedash,
     column_choice_message,
@@ -2033,6 +2035,7 @@ def upload_lightcurve(
             {"filename": source_name, "choice": choice_payload},
         )
         write_serialized_lc(PAGE_NAMESPACE, user_tab_id, lcd.serialize())
+        set_props(_COLUMN_IDS["calibration"], {"children": calibration_message(lcd.metadata)})
         _clear_fit_blobs(user_tab_id)
         _clear_reference_extrema(user_tab_id)
         native = lcd.active_domain

@@ -3,7 +3,9 @@
 Every lightcurve page offers the same three selects, filled from
 ``lc_bridge.choose_columns``, plus a line naming the error column of the chosen
 photometry: paired in the file, calculated by volightcurve, or none and why. When
-volightcurve suggests an error column from its name, a button accepts it. Ids are prefixed
+volightcurve suggests an error column from its name, a button accepts it. Under the
+photometry select, a line warns when the column has several calibrations
+(``lc_bridge.calibration_message``); pages fill it whenever they build the curve. Ids are prefixed
 so several pages can host the controls.
 Callbacks stay page-owned.
 """
@@ -30,6 +32,7 @@ COLUMN_CHOICE_SUFFIXES: dict[str, str] = {
     "label": "label-column",
     "error": "error-column",
     "accept_error": "accept-error-column",
+    "calibration": "calibration-note",
 }
 
 # Number of values in ``column_choice_outputs``.
@@ -45,8 +48,8 @@ def column_choice_ids(prefix: str) -> dict[str, str]:
         prefix (str): Page id prefix, for example ``lc-processor``.
 
     Returns:
-        dict: Keys ``photometry``, ``time``, ``label`` (selects), ``error`` (text) and
-        ``accept_error`` (button).
+        dict: Keys ``photometry``, ``time``, ``label`` (selects), ``error`` (text),
+        ``accept_error`` (button) and ``calibration`` (text).
     """
     return {key: f"{prefix}-{suffix}" for key, suffix in COLUMN_CHOICE_SUFFIXES.items()}
 
@@ -74,6 +77,8 @@ def column_choice_controls(
             html.Label(title, htmlFor=ids[key], className=label_class, style=label_style)
         )
         children.append(dbc.Select(id=ids[key], options=[], value=None, size="sm"))
+        if key == "photometry":
+            children.append(html.Div(id=ids["calibration"], className="small text-warning mt-1"))
     children.append(html.Div(id=ids["error"], className="small text-muted mt-1"))
     children.append(
         dbc.Button(

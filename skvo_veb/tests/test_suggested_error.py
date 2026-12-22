@@ -147,6 +147,8 @@ _CONTENTS = "data:application/xml;base64," + base64.b64encode(_one_group_votable
 def test_button_on_the_processor_page(cache):
     import skvo_veb.pages.lightcurve_processor as page
 
+    cache.setattr(page, "set_props", lambda *_args: None)
+
     def call(trigger, *args):
         cache.setattr(page, "ctx", SimpleNamespace(triggered_id=trigger))
         return page.upload_lightcurve(*args)
