@@ -303,10 +303,10 @@ def test_qlp_export_includes_zero_point_when_tess_mag_in_photcal():
     )
 
     xml = export_curvedash(lcd, "votable_binary", profile="tess").decode("utf-8")
-    assert "zeroPointReferenceMagnitude" in xml
+    assert 'name="referenceMagnitude"' in xml
     assert "11.42" in xml
     assert 'name="zeroPointFlux"' in xml
-    assert "electron" not in xml.split("zeroPointFlux")[1].split("zeroPointReferenceMagnitude")[0]
+    assert "electron" not in xml.split("zeroPointFlux")[1].split('name="referenceMagnitude"')[0]
 
 
 def test_tars_ephemeris_expressed_as_mjd_offset():

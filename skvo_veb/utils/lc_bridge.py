@@ -1179,7 +1179,7 @@ def _serialise_photcal_group(photdm, table_meta: dict | None = None) -> dict:
     no bridge-level calibration defaults are invented.
 
     Args:
-        photdm: ``PhotDM`` instance from ``VOLightCurve.photdms``, or None.
+        photdm: ``PhotDM`` chosen by ``_stored_calibration``, or None.
         table_meta (dict, optional): Table-level metadata (e.g. ECSV ``filter`` param).
 
     Returns:
@@ -1200,6 +1200,8 @@ def _serialise_photcal_group(photdm, table_meta: dict | None = None) -> dict:
             logger.warning("Could not serialise effective wavelength: %s", exc)
 
     filter_name = table_meta.get("filter") or table_meta.get("filter_name")
+    if not filter_name and phot_filter and phot_filter.name:
+        filter_name = phot_filter.name  # photDM:PhotometryFilter.name of the group
     if not filter_name and phot_filter and phot_filter.filter_id:
         filter_name = phot_filter.filter_id
     if filter_name:
@@ -1233,6 +1235,49 @@ def _serialise_photcal_group(photdm, table_meta: dict | None = None) -> dict:
     return meta
 
 
+def _stored_calibration(volc: VOLightCurve, column: str):
+    """The one calibration of a column that CurveDash can store, and those it cannot.
+
+    ``CurveDash`` keeps one Pogson calibration per curve (its photcal record has no
+    zero-point type). A column with exactly one ``Pogson`` calibration, or one with a
+    filter and no zero points, gives it. A
+    column with several calibrations, or with one of another type, gives none: the host
+    chooses nothing for the user (the annotation proposal, 3.3: the client chooses; a
+    provider's recommendation is an open issue). Those calibrations are listed instead.
+
+    Args:
+        volc (VOLightCurve): Parsed lightcurve container.
+        column (str): Photometry column name.
+
+    Returns:
+        tuple: ``(photdm or None, not_used)``; ``not_used`` is a list of dicts with
+            ``zero_point_type``, ``identifier`` and ``description``, empty when the one
+            calibration is stored or there is none.
+    """
+    photdms = volc.calibrations.get(column) or []
+    if not photdms:
+        return None, []
+    if len(photdms) == 1 and (
+        photdms[0].photcal is None  # a filter only: nothing to mistake for Pogson
+        or photdms[0].photcal.zero_point.type_word == "Pogson"
+    ):
+        return photdms[0], []
+    not_used = [
+        {key: record[key] for key in ("zero_point_type", "identifier", "description")}
+        for record in volc.calibrations_of(column)
+    ]
+    return None, not_used
+
+
+def _filter_names(volc: VOLightCurve, column: str) -> str:
+    """The filter names of all calibrations of a column, once each, for labels."""
+    names: list[str] = []
+    for photdm in volc.calibrations.get(column) or []:
+        if photdm.filter_name and photdm.filter_name not in names:
+            names.append(photdm.filter_name)
+    return ", ".join(names)
+
+
 def _extract_photcal_meta(volc: VOLightCurve, phot_col: str) -> dict:
     """Extracts photometric calibration metadata from a VOLightCurve column.
 
@@ -1241,9 +1286,10 @@ def _extract_photcal_meta(volc: VOLightCurve, phot_col: str) -> dict:
         phot_col (str): Primary photometry column name.
 
     Returns:
-        dict: Serialisable photcal GROUP metadata for CurveDash storage.
+        dict: Serialisable photcal GROUP metadata for CurveDash storage; without a
+            calibration when ``_stored_calibration`` stores none.
     """
-    photdm = volc.photdms.get(phot_col)
+    photdm, _ = _stored_calibration(volc, phot_col)
     table_meta = volc.table.meta or {}
     return _serialise_photcal_group(photdm, table_meta)
 
@@ -1423,20 +1469,18 @@ def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
     """
     mag_cols, flux_cols = _photometry_columns_by_domain(volc)
     default_col = _resolve_photometry_column(volc)
-    photdms = getattr(volc, "photdms", None) or {}
     candidates = []
     for domain, columns in (("mag", mag_cols), ("flux", flux_cols)):
         for name in columns:
             if not _column_has_finite_value(volc, name):
                 continue
             unit = volc.table[name].unit
-            photdm = photdms.get(name)
             candidates.append(
                 {
                     "column": name,
                     "domain": domain,
                     "unit": str(unit) if unit is not None else "",
-                    "filter": (photdm.filter_name or "") if photdm is not None else "",
+                    "filter": _filter_names(volc, name),
                     "default": name == default_col,
                 }
             )
@@ -1838,16 +1882,17 @@ def _photometry_source_meta(
     Returns:
         dict: JSON-serialisable record with ``column``, ``unit``, ``filter``,
         ``error_column``, ``error_derived`` (empty when the error is a column of the
-        file), ``error_accepted`` and ``omitted_columns``.
+        file), ``error_accepted``, ``omitted_columns`` and ``calibrations_not_used`` (see
+        ``_stored_calibration``).
     """
     unit = volc.table[phot_col].unit
-    photdms = getattr(volc, "photdms", None) or {}
-    photdm = photdms.get(phot_col)
+    _, not_used = _stored_calibration(volc, phot_col)
     kept_set = {str(c) for c in kept if c}
     return {
         "column": str(phot_col),
         "unit": str(unit) if unit is not None else "",
-        "filter": (photdm.filter_name or "") if photdm is not None else "",
+        "filter": _filter_names(volc, phot_col),
+        "calibrations_not_used": not_used,
         "error_column": str(err_col) if err_col else "",
         "error_derived": str(error_derived) if error_derived else "",
         "error_accepted": bool(error_accepted),
@@ -1894,6 +1939,18 @@ def photometry_source_description(meta: dict, original: str | None) -> str | Non
                 "which uncertainty belongs to this column)"
             )
     note += "."
+    not_used = source.get("calibrations_not_used") or []
+    if not_used:
+        named = "; ".join(
+            " ".join(part for part in (item.get("zero_point_type"), item.get("identifier")) if part)
+            or "unnamed"
+            for item in not_used
+        )
+        note += (
+            f" The source product gives this column {len(not_used)} calibration(s) ({named}); "
+            "none was used, since this file keeps one Pogson calibration and the source "
+            "does not say which one to use."
+        )
     omitted = source.get("omitted_columns") or []
     if omitted:
         note += f" Other columns of the source product are not included: {', '.join(omitted)}."
@@ -2636,7 +2693,8 @@ def export_curvedash(lcd, table_format: str, profile: str | None = None) -> byte
         bytes: Serialised file content.
 
     Raises:
-        PipeException: If the format is unsupported.
+        PipeException: If the format is unsupported, or the writer refuses the product
+            (for example a value without a passband).
     """
     from skvo_veb.utils.curve_dash import CurveDash
 
@@ -2660,7 +2718,9 @@ def export_curvedash(lcd, table_format: str, profile: str | None = None) -> byte
     try:
         volc = _curvedash_to_export_volc(lcd)
         return write_lightcurve(volc, table_format)
-    except LightcurveIOError as exc:
+    except (LightcurveIOError, ValueError) as exc:
+        # ValueError: the writer refuses what the annotation rules forbid, e.g. a
+        # value without a passband; its text says what is missing.
         raise _map_io_error(exc) from exc
 
 

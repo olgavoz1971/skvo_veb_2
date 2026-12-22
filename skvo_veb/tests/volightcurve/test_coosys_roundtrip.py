@@ -88,12 +88,18 @@ def test_write_vo_lightcurve_emits_coosys_when_requested():
     table["phot"].info.meta = {"ucd": "phot.mag"}
     table["flux_error"].info.meta = {"ucd": "stat.error;phot.mag"}
 
+    from volightcurve import Measurement, PhotDM, PhotometryFilter
+
+    annotation = {  # the writer needs declared measurements and a passband
+        "calibrations": {"phot": [PhotDM(photometry_filter=PhotometryFilter(filter_id="GAIA/GAIA3.G"))]},
+        "measurements": [Measurement({"phot": "phot.mag", "flux_error": "stat.error;phot.mag", "obs_time": "time.epoch"})],
+    }
     buf = io.BytesIO()
     write_vo_lightcurve(
         output_stream_or_path=buf,
         table_data=table,
         table_name="Test source",
-        filter_identifier="GAIA/GAIA3.G",
+        **annotation,
         coosys_id="system",
         coosys_system="ICRS",
         coosys_epoch=2016.0,
@@ -109,7 +115,7 @@ def test_write_vo_lightcurve_emits_coosys_when_requested():
         output_stream_or_path=buf_no_cs,
         table_data=table,
         table_name="Test source",
-        filter_identifier="GAIA/GAIA3.G",
+        **annotation,
         binary=False,
     )
     assert "COOSYS" not in buf_no_cs.getvalue().decode("utf-8")

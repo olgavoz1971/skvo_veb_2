@@ -19,7 +19,7 @@ EXTENSION = {
     "ascii.commented_header": "dat",
     "csv": "csv",
 }
-DAT_WITHOUT_ERRORS = "# JD0=2400000\n# mag0=10\n# jd mag\n59000.0 12.1\n59000.5 12.2\n59001.0 12.3\n"
+DAT_WITHOUT_ERRORS = "# JD0=2400000\n# FILTER=V\n# mag0=10\n# jd mag\n59000.0 12.1\n59000.5 12.2\n59001.0 12.3\n"
 
 
 def test_upload_without_error_column_gives_nan_errors():
@@ -59,7 +59,10 @@ def test_export_leaves_out_an_error_column_with_no_value(fmt):
 
 @pytest.mark.parametrize("fmt", ["votable_text", "ascii.ecsv", "csv"])
 def test_export_keeps_an_error_column_with_some_values(fmt):
+    from skvo_veb.utils.lc_config import PHOTCAL_KEY_FILTER_NAME
+
     lcd = CurveDash(
-        jd=JD, mag=[12.0, 12.1, 12.2], mag_err=[0.01, np.nan, 0.03], active_domain=DOMAIN_MAG
+        jd=JD, mag=[12.0, 12.1, 12.2], mag_err=[0.01, np.nan, 0.03], active_domain=DOMAIN_MAG,
+        photcal={PHOTCAL_KEY_FILTER_NAME: "V"},  # a VOTable needs a passband (decision D)
     )
     assert b"mag_err" in export_curvedash(lcd, fmt)

@@ -62,7 +62,7 @@ def test_tabular_round_trip_preserves_calibration(fmt, filename):
     assert restored.table.meta.get("period") == pytest.approx(1.23)
     assert restored.table.meta.get("epoch") == pytest.approx(2459000.25)
     assert restored.table.meta.get("filter") == "TESS/TESS.Red"
-    photdm = next(iter(restored.photdms.values()))
+    photdm = next(iter(restored.calibrations.values()))[0]
     assert float(photdm.photcal.zp_mag.value) == pytest.approx(20.0)
     np.testing.assert_allclose(restored.table["mag"], [12.1, 12.2, 12.0])
 

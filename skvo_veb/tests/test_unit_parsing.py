@@ -101,7 +101,10 @@ def test_conversion_refuses_garbage_flux_unit():
 
 
 def test_export_keeps_unparsable_unit_text():
-    votable = export_curvedash(_flux_curve(_GARBAGE), "votable").decode()
+    from skvo_veb.utils.lc_config import PHOTCAL_KEY_FILTER_NAME
+
+    # a VOTable needs a passband (decision D); a name is enough
+    votable = export_curvedash(_flux_curve(_GARBAGE, photcal={PHOTCAL_KEY_FILTER_NAME: "test band"}), "votable").decode()
     flux_field = re.search(r'<FIELD[^>]*name="flux"[^>]*>', votable)
     assert flux_field is not None
     assert f'unit="{_GARBAGE}"' in flux_field.group(0)

@@ -48,7 +48,7 @@ def test_tess_export():
     xml_spoc = export_curvedash(lcd, 'votable_binary', profile='tess').decode('utf-8')
     assert 'timeorigin="2400000.5"' in xml_spoc
     assert "zeroPointFlux" in xml_spoc
-    assert "zeroPointReferenceMagnitude" in xml_spoc
+    assert 'name="referenceMagnitude"' in xml_spoc
     assert "TESS/TESS.Red" in xml_spoc
     assert str(TESS_ELECTRON_S_ZERO_POINT_FLUX) in xml_spoc
     assert "20.44" in xml_spoc
@@ -75,7 +75,7 @@ def test_tess_export():
 
     xml_qlp = export_curvedash(lcd_qlp, 'votable_binary', profile='tess').decode('utf-8')
     assert "zeroPointFlux" not in xml_qlp
-    assert "zeroPointReferenceMagnitude" not in xml_qlp
+    assert 'name="referenceMagnitude"' not in xml_qlp
     assert "TESS/TESS.Red" in xml_qlp
     assert "effectiveWavelength" in xml_qlp
 
@@ -95,7 +95,7 @@ def test_tess_export():
         lcd_qlp_cal.metadata['authors'], tess_mag=11.42
     )
     xml_qlp_cal = export_curvedash(lcd_qlp_cal, 'votable_binary', profile='tess').decode('utf-8')
-    assert "zeroPointReferenceMagnitude" in xml_qlp_cal
+    assert 'name="referenceMagnitude"' in xml_qlp_cal
     assert "11.42" in xml_qlp_cal
 
     buf_spoc = io.BytesIO(export_curvedash(lcd, 'votable_binary', profile='tess'))

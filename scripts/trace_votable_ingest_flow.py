@@ -42,6 +42,7 @@ from skvo_veb.utils.curve_dash import CurveDash
 from skvo_veb.utils.lc_bridge import (
     _extract_photcal_meta,
     _serialise_photcal_group,
+    _stored_calibration,
     export_curvedash,
     ingest_lightcurve_file,
     volc_to_curvedash,
@@ -94,18 +95,18 @@ def _quantity_repr(value: Any) -> str:
     return repr(value)
 
 
-def _describe_photdm_map(label: str, photdms: dict) -> None:
+def _describe_photdm_map(label: str, calibrations: dict) -> None:
     """Prints PhotDM entries keyed by column name.
 
     Args:
         label (str): Heading for this map.
-        photdms (dict): ``column_name -> PhotDM`` mapping.
+        calibrations (dict): ``column_name -> list of PhotDM`` (a column may have several).
     """
-    print(f"\n{label} ({len(photdms)} entries):")
-    if not photdms:
+    print(f"\n{label} ({len(calibrations)} entries):")
+    if not calibrations:
         print("  (empty)")
         return
-    for colname, photdm in photdms.items():
+    for colname, photdm in ((c, p) for c, photdms in calibrations.items() for p in photdms):
         print(f"  [{colname!r}] {photdm!r}")
         phot_filter = photdm.filter
         photcal = photdm.photcal
@@ -262,7 +263,7 @@ def _describe_volightcurve(volc: VOLightCurve, *, head: int) -> None:
     print(f"coosys: {volc.coosys!r}")
     print(f"jd0 (timesys.timeorigin): {volc.timesys.jd0}")
     _describe_astropy_table(volc.table, head=head)
-    _describe_photdm_map("volc.photdms after VOLightCurve._ingest()", volc.photdms)
+    _describe_photdm_map("volc.calibrations after VOLightCurve._ingest()", volc.calibrations)
 
 
 def _describe_bridge_photcal(volc: VOLightCurve) -> None:
@@ -272,7 +273,7 @@ def _describe_bridge_photcal(volc: VOLightCurve) -> None:
         volc (VOLightCurve): Parsed product.
     """
     phot_col = "phot" if "phot" in volc.table.colnames else volc.table.colnames[0]
-    photdm = volc.photdms.get(phot_col)
+    photdm, _ = _stored_calibration(volc, phot_col)
     print(f"\nPrimary photometry column: {phot_col!r}")
     print(f"PhotDM object used by bridge: {photdm!r}")
     try:

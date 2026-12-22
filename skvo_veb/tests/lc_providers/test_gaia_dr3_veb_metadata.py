@@ -85,12 +85,12 @@ def test_veb_gaia_raw_files_replace_jy_flux_zero_point():
         assert path.is_file(), path
         payload = enrich_votable(path.read_bytes())
         volc = _parse(payload)
-        photcal = volc.photdms["phot"].photcal
-        assert volc.photdms["phot"].filter.filter_id == filter_id
+        photcal = volc.calibration_of("phot").photcal
+        assert volc.calibration_of("phot").filter.filter_id == filter_id
         assert float(photcal.zp_flux.value) == 1.0
         assert photcal.zero_point._zp_flux_unit_text == "s**-1"
         assert float(photcal.zp_mag.value) == zp_mag
-        assert volc.photdms["flux_error"].photcal is photcal
+        assert volc.calibration_of("flux_error").photcal is photcal
         epoch = [
             element
             for element in ET.fromstring(payload).iter()

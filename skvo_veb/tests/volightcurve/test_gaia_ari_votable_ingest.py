@@ -24,7 +24,7 @@ def test_gaia_ari_raw_file_issues_one_g_band_table():
     volc = _enriched(raw, table_id=0)
     assert volc.table.meta["name"] == "Gaia DR3 1704795806820110080 - G band time series"
     assert "BP band" not in volc.table.meta["name"]
-    assert volc.photdms["mag"].filter.filter_id == "GAIADR3.G"
-    assert float(volc.photdms["flux"].photcal.zp_mag.value) == pytest.approx(25.6874)
+    assert volc.calibration_of("mag").filter.filter_id == "GAIADR3.G"
+    assert float(volc.calibration_of("flux").photcal.zp_mag.value) == pytest.approx(25.6874)
     assert "source_id" not in volc.table.colnames
     assert volc.table.meta["period"] == pytest.approx(0.32540451593736336)

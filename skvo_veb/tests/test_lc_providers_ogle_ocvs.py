@@ -199,12 +199,12 @@ def test_ogle_sets_magnitude_zero_point_for_bessell_v():
     from lc_discovery.providers.ogle_ocvs.fetch_metadata import enrich_votable
 
     volc = _parse(enrich_votable(_ogle_votable(filter_id="Generic/Bessell.V")))
-    photcal = volc.photdms["phot"].photcal
+    photcal = volc.calibration_of("phot").photcal
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["facility_name"] == "Las Campanas"
     assert volc.table.meta["name"] == "OGLE-SMC-RRLYR-3931"
-    assert volc.photdms["mag_err"].photcal is photcal
+    assert volc.calibration_of("mag_err").photcal is photcal
 
 
 def test_ogle_paramref_filter_identifier_sets_magnitude_zero_point():
@@ -230,7 +230,7 @@ def test_ogle_paramref_filter_identifier_sets_magnitude_zero_point():
 </RESOURCE>
 </VOTABLE>"""
     volc = _parse(enrich_votable(xml.encode()))
-    photcal = volc.photdms["phot"].photcal
+    photcal = volc.calibration_of("phot").photcal
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 3630.2172842325
 
@@ -240,4 +240,7 @@ def test_ogle_leaves_unlisted_filter_identifier_unchanged():
     from lc_discovery.providers.ogle_ocvs.fetch_metadata import enrich_votable
 
     volc = _parse(enrich_votable(_ogle_votable(filter_id="Generic/Unknown.X")))
-    assert volc.photdms["phot"].photcal.zp_mag is None
+    photcal = volc.calibration_of("phot").photcal
+    # The proposed annotation: an absent referenceMagnitude is the PhotDM default 0
+    # (PhotDM 1.1, Appendix C), marked as such: the plugin set none.
+    assert photcal.zero_point.reference_is_default

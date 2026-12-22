@@ -197,10 +197,10 @@ def test_aip_raw_file_expands_g_band():
         "transit_flux_over",
         "transit_n_obs",
     ]
-    photcal = volc.photdms["transit_mag"].photcal
+    photcal = volc.calibration_of("transit_mag").photcal
     assert float(photcal.zp_flux.value) == pytest.approx(3228.75)
     assert float(photcal.zp_mag.value) == pytest.approx(0.0)
-    assert volc.photdms["mag_error"].photcal is photcal
+    assert volc.calibration_of("mag_error").photcal is photcal
     assert len(volc) == 34
 
 

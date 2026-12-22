@@ -169,11 +169,11 @@ def test_upjs_sets_magnitude_zero_point_for_bessell_v():
     from lc_discovery.providers.upjs_ts.fetch_metadata import enrich_votable
 
     volc = _parse(enrich_votable(_upjs_votable(zp_mag=None)))
-    photcal = volc.photdms["mag"].photcal
+    photcal = volc.calibration_of("mag").photcal
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 3631.0
     assert volc.table.meta["name"] == "star"
-    assert volc.photdms["mag_err"].photcal is photcal
+    assert volc.calibration_of("mag_err").photcal is photcal
 
 
 def test_upjs_sets_magnitude_zero_point_for_sdss_g():
@@ -181,7 +181,7 @@ def test_upjs_sets_magnitude_zero_point_for_sdss_g():
     from lc_discovery.providers.upjs_ts.fetch_metadata import enrich_votable
 
     volc = _parse(enrich_votable(_upjs_votable(zp_mag=None, filter_id="SLOAN/SDSS.g")))
-    assert float(volc.photdms["mag"].photcal.zp_mag.value) == 0.0
+    assert float(volc.calibration_of("mag").photcal.zp_mag.value) == 0.0
 
 
 def test_upjs_raw_file_sets_bessell_v_magnitude_zero_point():
@@ -192,9 +192,9 @@ def test_upjs_raw_file_sets_bessell_v_magnitude_zero_point():
 
     raw = Path("/home/voz/projects/UPJS/tmp/t.xml").read_bytes()
     volc = _parse(enrich_votable(raw))
-    photdm = volc.photdms["phot"]
+    photdm = volc.calibration_of("phot")
     assert photdm.filter.filter_id == "Generic/Bessell.V"
     assert float(photdm.photcal.zp_mag.value) == 0.0
     assert float(photdm.photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["name"] == "Gaia DR3 1866731501415519488"
-    assert volc.photdms["mag_err"].photcal is photdm.photcal
+    assert volc.calibration_of("mag_err").photcal is photdm.photcal

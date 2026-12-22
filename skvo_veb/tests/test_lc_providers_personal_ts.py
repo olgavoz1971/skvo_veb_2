@@ -137,11 +137,11 @@ def test_personal_sets_magnitude_zero_point_for_arp_filter():
 </RESOURCE>
 </VOTABLE>"""
     volc = VOLightCurve(io.BytesIO(enrich_votable(xml.encode())))
-    photcal = volc.photdms["mag"].photcal
+    photcal = volc.calibration_of("mag").photcal
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 2500.0
     assert volc.table.meta["name"] == "star"
-    assert volc.photdms["mag_err"].photcal is photcal
+    assert volc.calibration_of("mag_err").photcal is photcal
 
 
 def test_personal_raw_file_sets_bessell_v_magnitude_zero_point():
@@ -154,9 +154,9 @@ def test_personal_raw_file_sets_bessell_v_magnitude_zero_point():
 
     raw = Path("/home/voz/projects/UPJS/tmp/p.xml").read_bytes()
     volc = VOLightCurve(io.BytesIO(enrich_votable(raw)))
-    photdm = volc.photdms["phot"]
+    photdm = volc.calibration_of("phot")
     assert photdm.filter.filter_id == "Generic/Bessell.V"
     assert float(photdm.photcal.zp_mag.value) == 0.0
     assert float(photdm.photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["name"] == "MO_Psc"
-    assert volc.photdms["mag_err"].photcal is photdm.photcal
+    assert volc.calibration_of("mag_err").photcal is photdm.photcal

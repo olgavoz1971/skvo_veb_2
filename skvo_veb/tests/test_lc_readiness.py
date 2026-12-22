@@ -37,7 +37,7 @@ def test_report_lists_gaps_and_suggestions_without_applying_them():
     assert report["suggestions"]["calibration"]["mag"]["zp_flux"] == 1.0
     assert "zp_flux" in report["suggestions"]["reasons"]
     assert volc.timesys.timescale is None
-    assert volc.photdms.get("mag") is None or volc.photdms["mag"].photcal is None
+    assert volc.calibration_of("mag") is None or volc.calibration_of("mag").photcal is None
 
 
 def test_report_is_json_safe_and_attached_to_the_curvedash():

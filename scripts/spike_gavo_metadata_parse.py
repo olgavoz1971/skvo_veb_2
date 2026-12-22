@@ -202,7 +202,7 @@ def describe_gavo_walkers(gavo_tree: Any, *, label: str) -> None:
     _json_block(f"{label} - FIELD TIMESYS refs", ts_meta.field_refs)
 
     print(f"\n{label} - extract_photdm ({len(phot_map)} columns):")
-    for colname, photdm in phot_map.items():
+    for colname, photdm in ((c, p) for c, photdms in phot_map.items() for p in photdms):
         filt = photdm.filter.filter_id if photdm.filter else None
         zp_flux = photdm.photcal.zp_flux if photdm.photcal else None
         zp_mag = photdm.photcal.zp_mag if photdm.photcal else None

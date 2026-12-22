@@ -47,7 +47,7 @@ def test_cutout_export_includes_instrument_zero_point():
     xml = export_curvedash(lcd, 'votable_binary').decode('utf-8')
     norm = re.sub(r'\s+', ' ', xml)
     assert 'zeroPointFlux' in xml
-    assert 'zeroPointReferenceMagnitude' in xml
+    assert 'name="referenceMagnitude"' in xml
     assert '20.44' in xml
     assert 'effectiveWavelength' in xml
     assert 'name="cutout_source"' in xml and 'value="TPF"' in xml

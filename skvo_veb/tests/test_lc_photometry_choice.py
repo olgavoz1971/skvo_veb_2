@@ -138,3 +138,23 @@ def test_exported_votable_description_names_the_chosen_source_column(volc):
     payload = " ".join(export_curvedash(lcd, "votable").decode("utf-8", errors="replace").split())
     assert "Processing note: this file holds one photometry series: column 'sap_flux'" in payload
     assert payload.index("All registered flux") < payload.index("Processing note:")
+
+
+def test_a_column_with_several_calibrations_gets_none_and_they_are_listed(volc):
+    """The host chooses no calibration for the user (proposal 3.3; a provider's
+    recommendation is an open issue): the photcal stays without zero points, the
+    calibrations are recorded and the export's processing note names them."""
+    from skvo_veb.utils.lc_bridge import METADATA_KEY_PHOTOMETRY_SOURCE, _curvedash_to_export_volc
+    from skvo_veb.utils.lc_config import PHOTCAL_KEY_ZP_FLUX, PHOTCAL_KEY_ZP_MAG
+    from volightcurve import PhotCal, PhotDM
+
+    volc.calibrations["sap_flux"].append(  # neutral test values, not a real band
+        PhotDM(photcal=PhotCal(zp_flux=1.0, zp_flux_unit="count/s", zp_mag=20.0, identifier="TEST/test.B/b"))
+    )
+    lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
+    assert PHOTCAL_KEY_ZP_FLUX not in lcd.metadata["photcal"]
+    assert PHOTCAL_KEY_ZP_MAG not in lcd.metadata["photcal"]
+    not_used = lcd.metadata[METADATA_KEY_PHOTOMETRY_SOURCE]["calibrations_not_used"]
+    assert [item["identifier"] for item in not_used] == [None, "TEST/test.B/b"]
+    note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
+    assert "2 calibration(s)" in note and "TEST/test.B/b" in note and "none was used" in note
