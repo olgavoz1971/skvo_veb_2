@@ -204,7 +204,7 @@ def test_ogle_sets_magnitude_zero_point_for_bessell_v():
     assert float(photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["facility_name"] == "Las Campanas"
     assert volc.table.meta["name"] == "OGLE-SMC-RRLYR-3931"
-    assert volc.calibration_of("mag_err").photcal is photcal
+    assert volc.error_link("phot").column == "mag_err"  # by the measure group
 
 
 def test_ogle_paramref_filter_identifier_sets_magnitude_zero_point():

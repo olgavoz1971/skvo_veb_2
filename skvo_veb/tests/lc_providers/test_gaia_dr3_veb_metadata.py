@@ -46,12 +46,13 @@ def _minimal_veb_bytes(
     <TABLE name="{table_name}">
       <DESCRIPTION>{description}</DESCRIPTION>
       <FIELD name="obs_time" ID="obs_time" datatype="double" ucd="time.epoch" unit="d" ref="ts"/>
-      <FIELD name="phot" ID="phot" datatype="double" ucd="phot.mag;em.opt" unit="mag" ref="phot_def"/>
-      <FIELD name="flux_error" ID="flux_error" datatype="double" ucd="stat.error;phot.mag" unit="mag"/>
+      <FIELD name="phot" ID="phot" datatype="double" ucd="phot.flux;em.opt" unit="s**-1" ref="phot_def"/>
+      <FIELD name="flux_error" ID="flux_error" datatype="double" ucd="stat.error;phot.flux;em.opt" unit="s**-1"/>
+      <PARAM name="zero_point_vegamag" datatype="double" ucd="phot.mag;arith.zp" unit="mag" value="25.6873668671"/>
       {bib_param}
       <DATA>
         <TABLEDATA>
-          <TR><TD>55197.0</TD><TD>12.34</TD><TD>0.01</TD></TR>
+          <TR><TD>55197.0</TD><TD>104238.6</TD><TD>784.7563</TD></TR>
         </TABLEDATA>
       </DATA>
     </TABLE>
@@ -78,8 +79,8 @@ def test_veb_gaia_raw_files_replace_jy_flux_zero_point():
     from pathlib import Path
 
     expected = {
-        Path("/home/voz/projects/UPJS/tmp/g.xml"): ("GAIA/GAIA3.Gbp", 25.3385),
-        Path("/home/voz/projects/UPJS/tmp/gg.xml"): ("GAIA/GAIA3.G", 25.6874),
+        Path("/home/voz/projects/UPJS/tmp/g.xml"): ("GAIA/GAIA3.Gbp", 25.3385422158),
+        Path("/home/voz/projects/UPJS/tmp/gg.xml"): ("GAIA/GAIA3.G", 25.6873668671),
     }
     for path, (filter_id, zp_mag) in expected.items():
         assert path.is_file(), path
@@ -90,7 +91,7 @@ def test_veb_gaia_raw_files_replace_jy_flux_zero_point():
         assert float(photcal.zp_flux.value) == 1.0
         assert photcal.zero_point._zp_flux_unit_text == "s**-1"
         assert float(photcal.zp_mag.value) == zp_mag
-        assert volc.calibration_of("flux_error").photcal is photcal
+        assert volc.error_link("phot").column == "flux_error"  # by the measure group
         epoch = [
             element
             for element in ET.fromstring(payload).iter()

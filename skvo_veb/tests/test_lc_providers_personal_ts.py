@@ -141,7 +141,7 @@ def test_personal_sets_magnitude_zero_point_for_arp_filter():
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 2500.0
     assert volc.table.meta["name"] == "star"
-    assert volc.calibration_of("mag_err").photcal is photcal
+    assert volc.error_link("mag").column == "mag_err"  # by the measure group
 
 
 def test_personal_raw_file_sets_bessell_v_magnitude_zero_point():
@@ -159,4 +159,4 @@ def test_personal_raw_file_sets_bessell_v_magnitude_zero_point():
     assert float(photdm.photcal.zp_mag.value) == 0.0
     assert float(photdm.photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["name"] == "MO_Psc"
-    assert volc.calibration_of("mag_err").photcal is photdm.photcal
+    assert volc.error_link("phot").column == "mag_err"  # by the measure group

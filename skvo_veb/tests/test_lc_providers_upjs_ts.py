@@ -173,7 +173,7 @@ def test_upjs_sets_magnitude_zero_point_for_bessell_v():
     assert float(photcal.zp_mag.value) == 0.0
     assert float(photcal.zp_flux.value) == 3631.0
     assert volc.table.meta["name"] == "star"
-    assert volc.calibration_of("mag_err").photcal is photcal
+    assert volc.error_link("mag").column == "mag_err"  # by the measure group
 
 
 def test_upjs_sets_magnitude_zero_point_for_sdss_g():
@@ -197,4 +197,4 @@ def test_upjs_raw_file_sets_bessell_v_magnitude_zero_point():
     assert float(photdm.photcal.zp_mag.value) == 0.0
     assert float(photdm.photcal.zp_flux.value) == 3630.2172842325
     assert volc.table.meta["name"] == "Gaia DR3 1866731501415519488"
-    assert volc.calibration_of("mag_err").photcal is photdm.photcal
+    assert volc.error_link("phot").column == "mag_err"  # by the measure group
