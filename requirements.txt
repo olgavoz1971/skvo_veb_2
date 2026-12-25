@@ -77,11 +77,6 @@ scikit-learn==1.5.2
 scipy==1.14.1
 SecretStorage==3.3.3
 six==1.16.0
-https://soft.g-vo.org/dist/gavoutils-latest.tar.gz
-https://soft.g-vo.org/dist/gavostc-latest.tar.gz
-https://soft.g-vo.org/dist/gavovot-latest.tar.gz
-pyOpenSSL
-docutils
 soupsieve==2.6
 tenacity==9.0.0
 threadpoolctl==3.5.0

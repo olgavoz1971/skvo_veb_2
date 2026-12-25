@@ -99,8 +99,8 @@ When implementing physical formulas, statistical analysis, curve fitting, coordi
    - If the package has no method for the job, or its behaviour looks wrong, **stop and tell the developer**. Do not patch around it in the calling code. The fix belongs in the package.
 
 1. **Level 1: Astronomical Core Libraries**
-   - **VOTable Exception:** For VOTable with ligh curves VOLightcurve package is strictly preferred.
-   For others VOTable reading, parsing, schema interpretation, and reporting, **GAVO utilities (`gavo.utils`, `gavo.votable`) are strictly preferred** over standard parsers.
+   - **VOTable Exception:** For VOTables with light curves the `volightcurve` package is strictly preferred.
+   For other VOTable reading, parsing, schema interpretation, and reporting, **Astropy (`astropy.io.votable`) is strictly preferred** over other parsers.
    
    - **Astropy (`astropy.*`):** Must be used for all other core astronomical concepts: Time conversions (except the defined-constant case above), coordinate frames, cosmological calculations, modeling/fitting, and unit propagation..
 
