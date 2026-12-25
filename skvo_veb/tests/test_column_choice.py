@@ -20,7 +20,6 @@ from skvo_veb.utils.lc_bridge import (
     TIME_CHOSEN,
     TIME_FIRST_OF_SEVERAL,
     TIME_LINKED,
-    TIME_ONLY,
     choose_columns,
     drop_rows_empty_in_choice,
 )
@@ -149,9 +148,9 @@ def test_a_column_that_is_not_a_candidate_is_refused(kwargs):
 
 
 def test_only_time_column():
-    """One time column and no group: that column is used."""
+    """One time column and no group: the reader puts it into the measurement, which links it."""
     choice = choose_columns(_read(_votable_without_groups(["jd"])))
-    assert (choice.time, choice.time_reason) == ("jd", TIME_ONLY)
+    assert (choice.time, choice.time_reason) == ("jd", TIME_LINKED)
 
 
 def test_several_unlinked_time_columns_use_the_first_and_say_so():

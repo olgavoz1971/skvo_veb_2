@@ -60,7 +60,7 @@ def test_the_curve_opens_without_errors_and_says_why():
         io.BytesIO(_one_group_votable()), "ccd.vot", photometry="g_flux"
     )
     assert choice.error is None and choice.error_suggested == "g_flux_error"
-    assert "2 flux columns" in choice.error_missing
+    assert "2 flux error columns ('g_flux_error', 'bp_flux_error') in no measurement" in choice.error_missing
     assert np.isnan(lcd.lightcurve["flux_err"].to_numpy()).all()
     line = error_line(column_choice_payload(choice))
     assert line.startswith("Error column: none.")
@@ -71,7 +71,7 @@ def test_ambiguous_time_takes_the_first_and_gives_the_reason():
     choice = choose_columns(_read(_one_group_votable()), photometry="bp_flux")
     assert (choice.time, choice.time_reason) == ("g_obs_time", TIME_FIRST_OF_SEVERAL)
     message = column_choice_message(choice)
-    assert "The photcal group of 'bp_flux' has 2 time columns" in message
+    assert "'bp_flux' is the value of no measure group. The table has 2 time columns" in message
     assert "'g_obs_time' is used. Change it under Columns." in message
 
 

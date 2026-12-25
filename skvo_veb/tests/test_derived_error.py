@@ -1,8 +1,8 @@
 """A magnitude without an error column gets one calculated by volightcurve.
 
 The host keeps the file's own error column when there is one. Only when a magnitude
-has none does it call ``VOLightCurve.derive_mag_error`` (the signal-to-noise column
-of the magnitude's calibration group first, else its flux error over flux); the host
+has none does it call ``VOLightCurve.derive_mag_error`` (the flux error over flux of
+the magnitude's measurement first, else the flux's signal-to-noise ratio); the host
 does no photometric arithmetic. The page says how the error was obtained, or why
 there is none, and the export keeps volightcurve's description of the column.
 """
@@ -120,9 +120,10 @@ def test_the_files_own_error_column_wins():
     assert "g_mag_error" not in volc.table.colnames
 
 
-def test_signal_to_noise_column_is_used_first():
+def test_flux_error_is_used_before_the_signal_to_noise_column():
+    """The ratio is used only when the flux has no error (proposal 3.5, rule 4)."""
     choice = choose_columns(_read(_votable(snr=True)))
-    assert "from g_flux_over_error" in choice.error_derived
+    assert "from g_flux_error and g_flux" in choice.error_derived
 
 
 def test_flux_without_error_is_not_calculated():
