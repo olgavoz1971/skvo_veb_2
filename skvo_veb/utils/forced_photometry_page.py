@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 from astropy.io.votable import parse_single_table
 from astropy.table import MaskedColumn, Table
+from lc_discovery.coverage_check import check_coverage
 from lc_discovery.forced_photometry import ForcedLightCurve, ServiceDescriptor, list_services
 from lc_discovery.forced_photometry.gaia_position import (
     MAX_RADIUS_ARCSEC,
@@ -85,16 +86,16 @@ def _magnitude_range(g_from, g_to) -> tuple[float, float] | None:
         raise PipeException('The G range must be two numbers, for example 14 and 16.') from exc
 
 
-def _resolve_name(name: str, radius_arcsec: float, status) -> tuple[Table, str]:
+def _named_target(name: str, status):
     """Simbad first; VSX only when Simbad does not know the name; stop when Simbad is away.
 
     Args:
         name (str): Name typed by the user.
-        radius_arcsec (float): Radius for the search around the position.
         status (Callable[[str], None]): Shows the current step to the user.
 
     Returns:
-        tuple: Candidates and the name for the issued files.
+        tuple: The Simbad answer (``DiscoverySimbadResult``) or ``None``, the VSX star or
+        ``None`` (exactly one of them is given), and the name for the issued files.
 
     Raises:
         PipeException: When neither knows the name, or Simbad cannot be reached.
@@ -117,8 +118,8 @@ def _resolve_name(name: str, radius_arcsec: float, status) -> tuple[Table, str]:
             ra_deg=found.ra_deg,
             dec_deg=found.dec_deg,
         )
-        status(f'Simbad: {found.main_id}. Asking the Gaia DR4 archive for the star and its neighbours…')
-        return candidates_for_simbad(target, radius_arcsec), found.main_id
+        status(f'Simbad: {found.main_id}.')
+        return target, None, found.main_id
     status(f'Simbad does not know "{name}". Asking VSX…')
     try:
         star = resolve_vsx(name)
@@ -126,8 +127,79 @@ def _resolve_name(name: str, radius_arcsec: float, status) -> tuple[Table, str]:
         raise PipeException(f'"{name}" is known neither to Simbad nor to VSX.') from exc
     except ValueError as exc:
         raise PipeException(f'Simbad does not know "{name}", and VSX did not answer: {exc}') from exc
-    status(f'VSX: {star.name}. Asking the Gaia DR4 archive for the star and its neighbours…')
-    return candidates_for_vsx(star, radius_arcsec), star.name
+    status(f'VSX: {star.name}.')
+    return None, star, star.name
+
+
+def _resolve_name(name: str, radius_arcsec: float, status) -> tuple[Table, str]:
+    """Finds the Gaia DR4 candidates of a name (``_named_target``).
+
+    Args:
+        name (str): Name typed by the user.
+        radius_arcsec (float): Radius for the search around the position.
+        status (Callable[[str], None]): Shows the current step to the user.
+
+    Returns:
+        tuple: Candidates and the name for the issued files.
+
+    Raises:
+        PipeException: When neither knows the name, or Simbad cannot be reached.
+    """
+    target, star, label = _named_target(name, status)
+    status('Asking the Gaia DR4 archive for the star and its neighbours…')
+    if target is not None:
+        return candidates_for_simbad(target, radius_arcsec), label
+    return candidates_for_vsx(star, radius_arcsec), label
+
+
+def _typed_coordinates(text: str) -> tuple[float, float]:
+    """Reads a typed position (ICRS, degrees or hours and degrees).
+
+    Raises:
+        PipeException: When the text is not a position.
+    """
+    try:
+        coord = parse_coord_to_skycoord(text)
+    except (ValueError, TypeError) as exc:
+        raise PipeException(
+            'The position is not readable. Examples: "270.89 -30.03" (degrees) '
+            'or "18 03 33.6 -30 01 48" (hours, degrees).'
+        ) from exc
+    return float(coord.ra.deg), float(coord.dec.deg)
+
+
+def coverage_position(search_by: str, text: str | None, row: Mapping | None) -> tuple[float, float]:
+    """The position that Check coverage uses: what is typed in the tools panel.
+
+    A position is read as typed and a name is resolved as by Find stars. A Gaia id needs
+    the archive, so for an id the chosen star of the table is used.
+
+    Args:
+        search_by (str): ``SEARCH_POSITION``, ``SEARCH_NAME``, ``SEARCH_DR3`` or ``SEARCH_DR4``.
+        text (str, optional): The typed position, name or id.
+        row (Mapping, optional): The chosen grid row.
+
+    Returns:
+        tuple[float, float]: ICRS RA and Dec, degrees.
+
+    Raises:
+        PipeException: When nothing is typed, the text is not readable, the name is
+            unknown, or (for an id) no star is chosen.
+    """
+    text = (text or '').strip()
+    if search_by in (SEARCH_DR3, SEARCH_DR4):
+        if row is None:
+            raise PipeException('Find the star first.')
+        return float(row['ra']), float(row['dec'])
+    if not text:
+        raise PipeException('Type a position or a name first.')
+    if search_by == SEARCH_POSITION:
+        return _typed_coordinates(text)
+    if search_by == SEARCH_NAME:
+        target, star, _label = _named_target(text, lambda _message: None)
+        found = target if target is not None else star
+        return float(found.ra_deg), float(found.dec_deg)
+    raise PipeException(f'Unknown kind of search: {search_by!r}.')
 
 
 def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=None, status=None) -> dict:
@@ -163,14 +235,7 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
     centre = None
     try:
         if search_by == SEARCH_POSITION:
-            try:
-                coord = parse_coord_to_skycoord(text)
-            except (ValueError, TypeError) as exc:
-                raise PipeException(
-                    'The position is not readable. Examples: "270.89 -30.03" (degrees) '
-                    'or "18 03 33.6 -30 01 48" (hours, degrees).'
-                ) from exc
-            centre = [float(coord.ra.deg), float(coord.dec.deg)]
+            centre = list(_typed_coordinates(text))
             status(f'Asking the Gaia DR4 archive for the stars within {radius:g}″ and their neighbours…')
             table = candidates_by_position(
                 centre[0], centre[1], radius, magnitude_range=_magnitude_range(g_from, g_to)
@@ -288,6 +353,29 @@ def position_of_row(row: Mapping, object_name: str = ''):
         value = row.get(name)
         table[name] = MaskedColumn([0.0 if value is None else float(value)], mask=[value is None])
     return forced_position(table[0], object_name or f"Gaia DR4 {row['source_id']}")
+
+
+def coverage_lines(ra_deg: float, dec_deg: float, t0: float | None, t1: float | None) -> list[tuple[str, str, str]]:
+    """Compares a position and the time span with the declared coverage of every service.
+
+    A rough look, as on Discovery: only the position is tested against the sky coverage,
+    and without a time span only the sky is compared.
+
+    Args:
+        ra_deg (float): ICRS right ascension, degrees.
+        dec_deg (float): ICRS declination, degrees.
+        t0 (float, optional): Start of the time span, MJD.
+        t1 (float, optional): End of the time span, MJD.
+
+    Returns:
+        list[tuple[str, str, str]]: Display name, status (``inside``, ``outside`` or
+        ``unknown``) and reason of each service, in the order of ``list_services``.
+    """
+    lines = []
+    for service in services_by_id().values():
+        verdict = check_coverage(service.coverage, ra_deg, dec_deg, t0, t1)
+        lines.append((service.display_name, verdict.status, verdict.reason))
+    return lines
 
 
 def star_label(row: Mapping, object_name: str = '') -> str:

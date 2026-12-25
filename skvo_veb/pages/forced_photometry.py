@@ -39,6 +39,8 @@ from skvo_veb.utils.forced_photometry_page import (
     SEARCH_POSITION,
     aladin_shapes,
     aladin_stars,
+    coverage_lines,
+    coverage_position,
     credentials_from_form,
     entries_from_file,
     find_candidates,
@@ -164,9 +166,64 @@ def _search_panel():
             ),
             html.Div(id='fp_find_status', className='fp-status', style=_HIDDEN),
             html.Div(id='fp_find_alert'),
+            _coverage_tools(),
         ],
         className='fp-side fp-stack',
     )
+
+
+_COVERAGE_KEY = (('inside', 'may have data'), ('outside', 'no data here'), ('unknown', 'cannot tell'))
+
+
+def _coverage_tools():
+    """Check coverage: a button, its "?" and one dot per service (blank until checked)."""
+    help_button = html.Strong(
+        '?', id='fp_coverage_help_btn', role='button', tabIndex=0, className='lc-discovery-help-btn',
+        **{'aria-label': 'Help: Coverage'},
+    )
+    popover = dbc.Popover(
+        [
+            dbc.PopoverHeader('Coverage'),
+            dbc.PopoverBody([
+                html.Div([
+                    html.Span([html.Span(className=f'lc-cov-dot lc-cov-{status}'), text], className='lc-cov-key')
+                    for status, text in _COVERAGE_KEY
+                ]),
+                html.P(
+                    'At the position or name typed above (for a Gaia id: the chosen star) and the Time '
+                    'of the request, from the coverage each service declares. Green does not mean the '
+                    'star is there. Hover a service for the reason. It never stops a request.',
+                    className='mb-0 mt-1',
+                ),
+            ]),
+        ],
+        target='fp_coverage_help_btn', trigger='legacy', placement='bottom',
+        className='lc-discovery-help-popover',
+    )
+    return html.Div(
+        [
+            html.Div(
+                [dbc.Button('Check coverage', id='fp_coverage_button', color='primary', size='sm'), help_button],
+                style={'display': 'flex', 'alignItems': 'center', 'gap': '0.5rem'},
+            ),
+            popover,
+            html.Div(_coverage_marks(None), id='fp_coverage'),
+        ],
+        className='fp-field',
+    )
+
+
+def _coverage_marks(lines):
+    """One dot and name per service; ``None`` gives blank dots."""
+    if lines is None:
+        return [
+            html.Div([html.Span(className='lc-cov-dot'), service.display_name])
+            for service in services_by_id().values()
+        ]
+    return [
+        html.Div([html.Span(className=f'lc-cov-dot lc-cov-{status}'), name], title=reason)
+        for name, status, reason in lines
+    ]
 
 
 def _candidates_panel():
@@ -591,6 +648,31 @@ def show_service_fields(service_id, option_ids, account_ids):
 def _chosen_options(service_id, values, ids):
     """The option values of one service, by option name."""
     return {item['name']: value for item, value in zip(ids, values) if item['service'] == service_id}
+
+
+@callback(
+    Output('fp_coverage', 'children'),
+    Input('fp_coverage_button', 'n_clicks'),
+    Input('fp_store_chosen', 'data'),
+    Input('fp_t0', 'value'),
+    Input('fp_t1', 'value'),
+    Input('fp_search_by', 'value'),
+    Input('fp_search_text', 'value'),
+    prevent_initial_call=True,
+)
+def check_coverage_of_services(_clicks, row, t0, t1, search_by, text):
+    """Checks on a click of Check coverage; another star, time or typed text blanks the dots."""
+    if ctx.triggered_id != 'fp_coverage_button':
+        return _coverage_marks(None)
+    try:
+        ra_deg, dec_deg = coverage_position(search_by, text, row)
+        start, end = read_mjd(t0, 'The start'), read_mjd(t1, 'The end')
+    except PipeException as exc:
+        return [html.Div(str(exc), className='fp-warn'), *_coverage_marks(None)]
+    return [
+        html.Div(f'at {ra_deg:.4f}, {dec_deg:+.4f}', className='fp-help'),
+        *_coverage_marks(coverage_lines(ra_deg, dec_deg, start, end)),
+    ]
 
 
 @callback(
