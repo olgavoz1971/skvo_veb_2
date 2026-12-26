@@ -18,30 +18,36 @@ The project strictly separates concerns:
 
 ## Getting Started
 
-1. Set up a virtual environment:
+1. Clone a release tag and set up a virtual environment (Python 3.10, the
+   version the requirements were frozen with):
    ```bash
-   python -m venv .venv
+   git clone --branch v0.2.0 https://github.com/olgavoz1971/skvo_veb_2.git
+   cd skvo_veb_2
+   python3.10 -m venv .venv
    source .venv/bin/activate
    ```
-2. Install dependencies:
+2. Install the dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-3. Install the sibling libraries in **editable** mode. The app imports
-   ``volightcurve`` directly (Ticket 9). ``lc_discovery`` is installed beside
-   it (Ticket 10) and is not yet what the running app imports. Adjust the
-   paths if your checkouts are not beside this repo:
+   This installs everything, including ``volightcurve``, ``lc_discovery`` and
+   ``aladin_lite_react_component`` by tag; no other install step is needed.
+   The app reads its settings (caches, Redis, database, name resolver) from
+   environment variables or a ``.env`` file in this folder, which is not part
+   of the repository.
 
-   ```bash
-   pip install -e ../volightcurve
-   pip install -e ../lc_discovery_gaia_dr4/lc_discovery
-   ```
+   Two lines are released. ``v0.2.0`` writes the annotation of the light-curve
+   annotation proposal. ``v0.1.1`` writes the annotation of the IVOA Note
+   *Time Series: Annotation of light curves in VOTable* (Nebot et al. 2023);
+   it is frozen. Each needs its own virtual environment.
 
-   Optional local override file (gitignored): copy
-   ``requirements-local.txt.example`` → ``requirements-local.txt`` and
-   ``pip install -r requirements-local.txt``.
+   **Development:** to edit the libraries beside this app, install them
+   editable instead: copy ``requirements-local.txt.example`` →
+   ``requirements-local.txt`` (gitignored), adjust the paths, and run
+   ``pip install -r requirements-local.txt``. An editable install keeps the
+   version it had when it was installed: reinstall it after a version change.
 
-4. Run the application in debug mode:
+3. Run the application in debug mode:
    ```bash
    python main.py
    ```
