@@ -19,6 +19,7 @@ from skvo_veb.components.message import status_alert
 from skvo_veb.components.loading import SPINNER_STYLE_COMPACT, wrap_with_spinner
 from skvo_veb.logging_config import configure_logging
 from lc_discovery import list_missions
+from lc_discovery.coverage_check import coverage_at
 from skvo_veb.utils.curve_dash import CurveDash
 from skvo_veb.utils.lc_bridge import (
     build_curvedash_title,
@@ -80,6 +81,7 @@ from skvo_veb.utils.lc_discovery_search import (
     run_catalog_search_for_mission,
 )
 from skvo_veb.utils.lc_discovery_coverage import coverage_store, target_position
+from skvo_veb.utils.sky_map import choice_options, map_view, moc_value, sky_map_window
 from skvo_veb.utils.lc_discovery_time_bounds import DiscoveryTimeBounds, parse_discovery_time_bounds
 from skvo_veb.utils.lc_figure import _uirevision_key, format_timesys_axis_suffix
 from skvo_veb.utils.lc_processor.figures import empty_figure, figure_raw_with_trend
@@ -506,7 +508,8 @@ def _search_tools_panel():
             html.P(
                 'From the coverage each plugin declares, at the position only (not the cone); '
                 'no archive is asked. Green does not mean the star is there. The marks are also '
-                'refreshed after each query.',
+                'refreshed after each query. Sky map draws the sky coverage of a plugin around '
+                'the Target.',
                 className='mb-0 mt-1',
             ),
         ],
@@ -618,6 +621,7 @@ def _search_tools_panel():
                 # Looks like the "?" popovers of the page (lc_discovery.css)
                 class_name='lc-plugin-modal',
             ),
+            sky_map_window('lc_discovery'),
             time_min_help,
             time_max_help,
             _resolved_target_card(),
@@ -634,6 +638,14 @@ def _search_tools_panel():
                                 color='primary',
                                 style={'font-size': label_font_size},
                             ),
+                            dbc.Button(
+                                'Sky map',
+                                id='lc_discovery_skymap_button',
+                                size='sm',
+                                color='primary',
+                                outline=True,
+                                style={'font-size': label_font_size},
+                            ),
                             html.Span(coverage_help_btn),
                         ],
                         className='lc-cov-row',
@@ -642,6 +654,7 @@ def _search_tools_panel():
                                'flexWrap': 'nowrap', 'marginTop': '0.375rem'},
                     ),
                     html.Div(id='lc_discovery_coverage_error', className='lc-cov-note text-danger'),
+                    html.Div(id='lc_discovery_skymap_alert', className='lc-cov-note text-danger'),
                     coverage_help_pop,
                     dcc.RadioItems(
                         id='lc_discovery_mission_switch',
@@ -2840,6 +2853,55 @@ def check_lc_discovery_coverage(n_clicks, target, t_min, t_min_format, t_max, t_
     except (PipeException, ImportError, ValueError) as exc:
         logger.warning('lightcurve_discovery.check_lc_discovery_coverage: %s', exc)
         return {'error': str(exc)}
+
+
+@callback(
+    Output('lc_discovery_skymap_modal', 'is_open'),
+    Output('lc_discovery_skymap_title', 'children'),
+    Output('lc_discovery_skymap_aladin', 'target'),
+    Output('lc_discovery_skymap_aladin', 'stars'),
+    Output('lc_discovery_skymap_choice', 'options'),
+    Output('lc_discovery_skymap_choice', 'value'),
+    Output('lc_discovery_skymap_alert', 'children'),
+    Input('lc_discovery_skymap_button', 'n_clicks'),
+    State('lc_discovery_target_input', 'value'),
+    State('lc_discovery_time_min_input', 'value'),
+    State('lc_discovery_time_min_format_select', 'value'),
+    State('lc_discovery_time_max_input', 'value'),
+    State('lc_discovery_time_max_format_select', 'value'),
+    State('lc_discovery_mission_switch', 'value'),
+    prevent_initial_call=True,
+)
+def open_lc_discovery_sky_map(n_clicks, target, t_min, t_min_format, t_max, t_max_format, mission_id):
+    """Opens the Sky map at the Target, as Check coverage reads it; the dots are its answers."""
+    if not n_clicks:
+        raise PreventUpdate
+    try:
+        bounds = parse_discovery_time_bounds(t_min, t_min_format, t_max, t_max_format)
+        ra_deg, dec_deg, _label = target_position(target)
+        verdicts = coverage_at(ra_deg, dec_deg, bounds.time_start_mjd, bounds.time_end_mjd)
+    except (PipeException, ImportError, ValueError) as exc:
+        logger.warning('lightcurve_discovery.open_lc_discovery_sky_map: %s', exc)
+        return False, no_update, no_update, no_update, no_update, no_update, str(exc)
+    names = {mission.mission_id: mission.display_name for mission in list_missions()}
+    options = choice_options(
+        (key, names[key], verdict.status, verdict.reason) for key, verdict in verdicts.items()
+    )
+    title, aladin_target, star = map_view(ra_deg, dec_deg)
+    return True, title, aladin_target, star, options, mission_id, None
+
+
+@callback(
+    Output('lc_discovery_skymap_aladin', 'moc'),
+    Input('lc_discovery_skymap_choice', 'value'),
+    prevent_initial_call=True,
+)
+def show_lc_discovery_mission_coverage(mission_id):
+    """Draws the sky coverage of the chosen plugin; a new one replaces the old one."""
+    mission = {item.mission_id: item for item in list_missions()}.get(mission_id)
+    if mission is None:
+        return None
+    return moc_value(mission.display_name, mission.coverage.spatial)
 
 
 @callback(
