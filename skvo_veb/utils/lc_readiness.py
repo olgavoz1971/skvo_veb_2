@@ -134,6 +134,6 @@ def readiness_message(report: dict | None) -> str | None:
     )
     if missing:
         sentences.append(
-            "Some metadata is missing. Open Calibration to review it and apply suggested values."
+            "Metadata incomplete: see Calibration"
         )
     return " ".join(part for part in sentences if part) or None

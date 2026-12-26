@@ -179,3 +179,29 @@ def test_the_calibration_marked_main_is_used_and_the_others_are_warned_about(vol
     assert "not used: TEST/test.B/a" in message
     note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
     assert "marks as main (TEST/test.B/b) is used" in note and "not kept: Pogson TEST/test.B/a" in note
+
+
+def test_only_values_of_measure_groups_are_offered_with_their_plain_meaning():
+    """Proposal 3.4 rule 5: a magnitude outside every measure group is not a dependent variable."""
+    from astropy.table import Table
+    from volightcurve import Measurement, PhotCal, PhotDM, PhotometryFilter, write_vo_lightcurve
+
+    table = Table()
+    table["time"] = np.array([60000.0, 60001.0])
+    table["time"].unit, table["time"].meta = "d", {"ucd": "time.epoch"}
+    table["diff_flux"] = np.array([1e-3, 2e-3])
+    table["diff_flux"].unit, table["diff_flux"].meta = "Jy", {"ucd": "phot.flux"}
+    table["diff_flux"].description = "Flux change since the reference image. Long details follow here"
+    table["refmag"] = np.array([15.0, 15.0])
+    table["refmag"].unit, table["refmag"].meta = "mag", {"ucd": "phot.mag"}
+    calibration = PhotDM(photcal=PhotCal(zp_flux=3631.0, zp_flux_unit="Jy", zp_mag=0.0, zp_mag_unit="mag",
+                                         mag_sys="AB"),
+                         photometry_filter=PhotometryFilter(filter_id="Palomar/ZTF.g", name="ZTF g"))
+    buffer = io.BytesIO()
+    write_vo_lightcurve(buffer, table, "t", refposition="TOPOCENTER", timescale="UTC", timeorigin=2400000.5,
+                        binary=False, calibrations={"diff_flux": [calibration]},
+                        measurements=[Measurement({"time": "time.epoch", "diff_flux": "phot.flux"})])
+    candidates = list_photometry_candidates(VOLightCurve(io.BytesIO(buffer.getvalue())))
+    assert [c["column"] for c in candidates] == ["diff_flux"]
+    assert photometry_select_options(candidates)[0]["label"].startswith(
+        "diff_flux: Flux change since the reference image (Jy")

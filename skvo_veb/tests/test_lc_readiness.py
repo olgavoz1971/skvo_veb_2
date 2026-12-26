@@ -55,7 +55,7 @@ def test_message_is_one_short_sentence_and_applies_nothing():
 
     volc = _volc()
     text = readiness_message(readiness_report(volc, "mag"))
-    assert text == "Some metadata is missing. Open Calibration to review it and apply suggested values."
+    assert text == "Metadata incomplete: see Calibration"
     assert "\n" not in text and len(text) < 100
     assert volc.timesys.timescale is None
 

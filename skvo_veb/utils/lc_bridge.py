@@ -344,30 +344,28 @@ def ingest_lightcurve_with_choice(
     return lcd, choice
 
 
+# Short notes for the user: the sense only; the Columns section shows the details.
+ERRORS_GUESSED = "Errors guessed from the column names"
+TIME_GUESSED = "Time column guessed"
+
+
 def column_choice_message(choice: "ColumnChoice") -> str | None:
-    """Says what the file leaves open about the columns: the error and the time.
+    """Says, in a few words, what the file leaves open about the columns: the error and the time.
 
     Args:
         choice (ColumnChoice): Result of ``choose_columns``.
 
     Returns:
-        str or None: A sentence about an error column that is only suggested, and one
-            about a time column taken as the first of several; ``None`` when the file
-            settles both or the user picked them.
+        str or None: ``ERRORS_GUESSED`` when the error column is only suggested,
+            ``TIME_GUESSED`` when the time column is the first of several; ``None`` when
+            the file settles both or the user picked them. The Columns section shows which.
     """
     parts = []
     if choice.error_suggested:
-        parts.append(
-            f"{choice.photometry!r} is shown without errors: the file does not say which "
-            f"error column belongs to it. {choice.error_suggested!r} is suggested from the "
-            "column names. Accept it under Columns."
-        )
+        parts.append(ERRORS_GUESSED)
     if choice.time_reason == TIME_FIRST_OF_SEVERAL:
-        parts.append(
-            f"{choice.time_problem or 'The time column is not clear.'} "
-            f"{choice.time!r} is used. Change it under Columns."
-        )
-    return " ".join(parts) or None
+        parts.append(TIME_GUESSED)
+    return " ".join(f"{part}." for part in parts) or None
 
 
 # We need this to tame our float types zoo
@@ -1459,6 +1457,27 @@ def _photometry_columns_by_domain(volc: VOLightCurve) -> tuple[list[str], list[s
     return mag_cols, flux_cols
 
 
+def _measured_values(volc: VOLightCurve) -> set[str] | None:
+    """The values of the file's ``measure`` groups, or ``None`` when it declares none.
+
+    Proposal 3.4, rule 5: the dependent variables are the values of the ``measure`` groups;
+    ancillary members and columns in no group are not, whatever their unit.
+    """
+    if volc.measurements_from != "measure_groups":
+        return None
+    return {name for measurement in volc.measurements for name in measurement.values()}
+
+
+PLAIN_MEANING_MAX = 60
+
+
+def _plain_meaning(volc: VOLightCurve, name: str) -> str:
+    """The first sentence of a column description when it is short, else ``""``."""
+    text = (getattr(volc.table[name], "description", None) or "").strip()
+    first = text.split(". ")[0].rstrip(".").strip()
+    return first if 0 < len(first) <= PLAIN_MEANING_MAX else ""
+
+
 def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
     """Lists the photometry columns the user may choose as the plotted series.
 
@@ -1472,14 +1491,19 @@ def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
     Returns:
         list[dict]: One dict per candidate with keys ``column`` (str),
         ``domain`` (``"mag"`` or ``"flux"``), ``unit`` (str, may be empty),
-        ``filter`` (str, may be empty) and ``default`` (bool, the column
-        ``volc_to_curvedash`` uses when no choice is made).
+        ``filter`` (str, may be empty), ``default`` (bool, the column
+        ``volc_to_curvedash`` uses when no choice is made) and ``meaning`` (str, the
+        first sentence of the column description when short, may be empty). When the
+        file declares ``measure`` groups, only their values are listed.
     """
     mag_cols, flux_cols = _photometry_columns_by_domain(volc)
     default_col = _resolve_photometry_column(volc)
+    measured = _measured_values(volc)
     candidates = []
     for domain, columns in (("mag", mag_cols), ("flux", flux_cols)):
         for name in columns:
+            if measured is not None and name not in measured:
+                continue
             if not _column_has_finite_value(volc, name):
                 continue
             unit = volc.table[name].unit
@@ -1490,6 +1514,7 @@ def list_photometry_candidates(volc: VOLightCurve) -> list[dict]:
                     "unit": str(unit) if unit is not None else "",
                     "filter": _filter_names(volc, name),
                     "default": name == default_col,
+                    "meaning": _plain_meaning(volc, name),
                 }
             )
     return candidates

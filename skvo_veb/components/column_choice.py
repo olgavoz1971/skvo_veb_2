@@ -101,12 +101,14 @@ def photometry_options(candidates: list[dict] | None) -> list[dict]:
         candidates (list of dict, optional): Candidate dicts.
 
     Returns:
-        list of dict: Options labelled with the column name, unit and filter.
+        list of dict: Options labelled with the column name, its plain meaning, unit and filter.
     """
     options = []
     for cand in candidates or []:
         details = [part for part in (cand.get("unit"), cand.get("filter")) if part]
         text = cand["column"]
+        if cand.get("meaning"):
+            text = f"{text}: {cand['meaning']}"
         if details:
             text = f"{text} ({', '.join(details)})"
         options.append({"label": text, "value": cand["column"]})

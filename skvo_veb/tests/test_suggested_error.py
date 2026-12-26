@@ -71,16 +71,14 @@ def test_ambiguous_time_takes_the_first_and_gives_the_reason():
     choice = choose_columns(_read(_one_group_votable()), photometry="bp_flux")
     assert (choice.time, choice.time_reason) == ("g_obs_time", TIME_FIRST_OF_SEVERAL)
     message = column_choice_message(choice)
-    assert "'bp_flux' is the value of no measure group. The table has 2 time columns" in message
-    assert "'g_obs_time' is used. Change it under Columns." in message
+    assert message.endswith("Time column guessed.")
 
 
 def test_opening_message_tells_about_the_suggestion_until_it_is_accepted():
     """The Columns section is closed at first, so the message must say it."""
     volc = _read(_one_group_votable())
     message = column_choice_message(choose_columns(volc, photometry="g_flux"))
-    assert "'g_flux' is shown without errors" in message
-    assert "'g_flux_error' is suggested from the column names. Accept it under Columns." in message
+    assert message.startswith("Errors guessed from the column names.")
     accepted = choose_columns(volc, photometry="g_flux", error="g_flux_error", time="g_obs_time")
     assert column_choice_message(accepted) is None
 
