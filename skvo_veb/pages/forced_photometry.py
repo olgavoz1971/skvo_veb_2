@@ -32,7 +32,7 @@ from lc_discovery.errors import ResultNotReadyError
 from lc_discovery.forced_photometry import TaskState, delete, result, status, submit
 
 from skvo_veb.components.message import status_alert
-from skvo_veb.utils.sky_map import choice_options, map_view, sky_map_window
+from skvo_veb.utils.sky_map import UNKNOWN_POSITION_REASON, choice_options, map_view, sky_map_window
 from skvo_veb.utils.forced_photometry_page import (
     SEARCH_DR3,
     SEARCH_DR4,
@@ -42,6 +42,7 @@ from skvo_veb.utils.forced_photometry_page import (
     aladin_stars,
     coverage_lines,
     coverage_position,
+    known_position,
     credentials_from_form,
     entries_from_file,
     find_candidates,
@@ -90,10 +91,16 @@ _SEARCH_LABELS = {
 
 _NUMBER_2 = {'function': "params.value == null ? '' : params.value.toFixed(2)"}
 _NUMBER_3 = {'function': "params.value == null ? '' : params.value.toFixed(3)"}
+_NUMBER_6 = {'function': "params.value == null ? '' : params.value.toFixed(6)"}
 CANDIDATE_COLUMNS = [
     {'field': 'source_id', 'headerName': 'Gaia DR4 id', 'minWidth': 170},
     {'field': 'g_mag', 'headerName': 'G', 'valueFormatter': _NUMBER_2},
     {'field': 'distance_arcsec', 'headerName': 'Distance, ″', 'valueFormatter': _NUMBER_2},
+    # 6 decimals: 0.0036″, far below the pixels of any survey here.
+    {'field': 'ra', 'headerName': 'RA, °', 'valueFormatter': _NUMBER_6,
+     'headerTooltip': 'ICRS, at the Gaia epoch of the row (ref_epoch)'},
+    {'field': 'dec', 'headerName': 'Dec, °', 'valueFormatter': _NUMBER_6,
+     'headerTooltip': 'ICRS, at the Gaia epoch of the row (ref_epoch)'},
     {'field': 'pmra', 'headerName': 'pm RA*, mas/yr', 'valueFormatter': _NUMBER_3},
     {'field': 'pmdec', 'headerName': 'pm Dec, mas/yr', 'valueFormatter': _NUMBER_3},
     {'field': 'neighbours', 'headerName': 'Neighbours in 6″'},
@@ -195,7 +202,8 @@ def _coverage_tools():
                     'At the position or name typed above (for a Gaia id: the chosen star) and the Time '
                     'of the request, from the coverage each service declares. Green does not mean the '
                     'star is there. Hover a service for the reason. It never stops a request. '
-                    'Sky map draws the sky coverage of a service around the same position.',
+                    'Sky map draws the sky coverage of a service; it marks a typed position, or a name '
+                    'once Check coverage or Find stars has found it (it never waits for Simbad).',
                     className='mb-0 mt-1',
                 ),
             ]),
@@ -483,6 +491,7 @@ def layout(**_query):
             ),
             dcc.Store(id='fp_store_search', **SESSION_STORE),
             dcc.Store(id='fp_store_chosen', **SESSION_STORE),
+            dcc.Store(id='fp_store_coverage_position', **SESSION_STORE),
             dcc.Store(id='fp_store_tickets', storage_type='local'),
             dcc.Download(id='fp_download'),
             dcc.Download(id='fp_download_tickets'),
@@ -661,6 +670,7 @@ def _chosen_options(service_id, values, ids):
 
 @callback(
     Output('fp_coverage', 'children'),
+    Output('fp_store_coverage_position', 'data'),
     Input('fp_coverage_button', 'n_clicks'),
     Input('fp_store_chosen', 'data'),
     Input('fp_t0', 'value'),
@@ -670,18 +680,23 @@ def _chosen_options(service_id, values, ids):
     prevent_initial_call=True,
 )
 def check_coverage_of_services(_clicks, row, t0, t1, search_by, text):
-    """Checks on a click of Check coverage; another star, time or typed text blanks the dots."""
+    """Checks on a click of Check coverage; another star, time or typed text blanks the dots.
+
+    The checked position is kept with the typed text, so that the Sky map can use it
+    without resolving the name again.
+    """
     if ctx.triggered_id != 'fp_coverage_button':
-        return _coverage_marks(None)
+        return _coverage_marks(None), no_update
     try:
         ra_deg, dec_deg = coverage_position(search_by, text, row)
         start, end = read_mjd(t0, 'The start'), read_mjd(t1, 'The end')
     except PipeException as exc:
-        return [html.Div(str(exc), className='fp-warn'), *_coverage_marks(None)]
+        return [html.Div(str(exc), className='fp-warn'), *_coverage_marks(None)], no_update
+    checked = {'search_by': search_by, 'text': (text or '').strip(), 'ra_deg': ra_deg, 'dec_deg': dec_deg}
     return [
         html.Div(f'at {ra_deg:.4f}, {dec_deg:+.4f}', className='fp-help'),
         *_coverage_marks(coverage_lines(ra_deg, dec_deg, start, end)),
-    ]
+    ], checked
 
 
 @callback(
@@ -699,21 +714,30 @@ def check_coverage_of_services(_clicks, row, t0, t1, search_by, text):
     State('fp_search_by', 'value'),
     State('fp_search_text', 'value'),
     State('fp_service', 'value'),
+    State('fp_store_coverage_position', 'data'),
+    State('fp_store_search', 'data'),
     prevent_initial_call=True,
 )
-def open_sky_map(_clicks, row, t0, t1, search_by, text, service_id):
-    """Opens the Sky map at the position that Check coverage uses; the dots are its answers."""
+def open_sky_map(_clicks, row, t0, t1, search_by, text, service_id, checked, found):
+    """Opens the Sky map at once; it never resolves a name (see ``known_position``).
+
+    With a known position the dots are the answers of Check coverage; without one the map
+    opens at RA 0, Dec 0 with blank dots.
+    """
     try:
-        ra_deg, dec_deg = coverage_position(search_by, text, row)
+        position = known_position(search_by, text, row, (checked, found))
         start, end = read_mjd(t0, 'The start'), read_mjd(t1, 'The end')
     except PipeException as exc:
         return False, no_update, no_update, no_update, no_update, no_update, str(exc)
-    keys = {service.display_name: key for key, service in services_by_id().items()}
-    options = choice_options(
-        (keys[name], name, status, reason) for name, status, reason in coverage_lines(ra_deg, dec_deg, start, end)
-    )
-    title, target, star = map_view(ra_deg, dec_deg)
-    return True, title, target, star, options, service_id, None
+    services = services_by_id()
+    if position is None:
+        answers = [(key, service.display_name, None, UNKNOWN_POSITION_REASON) for key, service in services.items()]
+    else:
+        keys = {service.display_name: key for key, service in services.items()}
+        answers = [(keys[name], name, status, reason)
+                   for name, status, reason in coverage_lines(position[0], position[1], start, end)]
+    title, target, star = map_view(position)
+    return True, title, target, star, choice_options(answers), service_id, None
 
 
 @callback(Output('fp_skymap_aladin', 'moc'), Input('fp_skymap_choice', 'value'), prevent_initial_call=True)

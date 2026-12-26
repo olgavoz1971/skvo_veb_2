@@ -203,6 +203,45 @@ def coverage_position(search_by: str, text: str | None, row: Mapping | None) -> 
     raise PipeException(f'Unknown kind of search: {search_by!r}.')
 
 
+def known_position(
+    search_by: str, text: str | None, row: Mapping | None, known: Sequence[Mapping | None] = ()
+) -> tuple[float, float] | None:
+    """The position for the Sky map, known without asking the network.
+
+    A position is read as typed; for a Gaia id the chosen star is used. A name is not
+    resolved: its position is known only when the same text was resolved before, by Check
+    coverage or by Find stars (``known``).
+
+    Args:
+        search_by (str): ``SEARCH_POSITION``, ``SEARCH_NAME``, ``SEARCH_DR3`` or ``SEARCH_DR4``.
+        text (str, optional): The typed position, name or id.
+        row (Mapping, optional): The chosen grid row.
+        known (sequence of Mapping): Earlier answers, each with ``search_by``, ``text`` and
+            the position as ``ra_deg``/``dec_deg`` or ``centre``.
+
+    Returns:
+        tuple or None: ICRS RA and Dec, degrees; ``None`` when unknown.
+
+    Raises:
+        PipeException: When a typed position is not readable.
+    """
+    text = (text or '').strip()
+    if search_by in (SEARCH_DR3, SEARCH_DR4):
+        return None if row is None else (float(row['ra']), float(row['dec']))
+    if not text:
+        return None
+    if search_by == SEARCH_POSITION:
+        return _typed_coordinates(text)
+    for item in known:
+        if not item or item.get('search_by') != search_by or (item.get('text') or '').strip() != text:
+            continue
+        if item.get('ra_deg') is not None:
+            return float(item['ra_deg']), float(item['dec_deg'])
+        if item.get('centre'):
+            return float(item['centre'][0]), float(item['centre'][1])
+    return None
+
+
 def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=None, status=None) -> dict:
     """Finds the Gaia DR4 candidates for the form of the page.
 
@@ -266,6 +305,8 @@ def find_candidates(search_by: str, text: str, radius_arcsec, g_from=None, g_to=
         'scope': scope_text(rows, radius),
         'object_name': object_name,
         'centre': centre,
+        'search_by': search_by,
+        'text': text,
         'radius_arcsec': radius,
     }
 

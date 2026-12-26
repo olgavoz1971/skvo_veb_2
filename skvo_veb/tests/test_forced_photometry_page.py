@@ -10,6 +10,7 @@ from skvo_veb.utils.forced_photometry_page import (
     coverage_lines,
     coverage_position,
     credentials_from_form,
+    known_position,
     missing_login,
     sky_map_moc,
 )
@@ -44,3 +45,13 @@ def test_sky_map_moc_is_the_declared_sky_coverage():
     assert moc["json"] == {"0": list(range(12))}
     with pytest.raises(PipeException):
         sky_map_moc("nope")
+
+
+def test_sky_map_position_needs_no_network():
+    """A name is known only from an earlier Check coverage or Find stars with the same text."""
+    checked = {"search_by": "name", "text": "BT Com", "ra_deg": 203.73, "dec_deg": 26.45}
+    found = {"search_by": "name", "text": "RR Lyr", "centre": [291.37, 42.78]}
+    assert known_position("position", "0 -60", None, (checked, found)) == (0.0, -60.0)
+    assert known_position("name", " BT Com ", None, (checked, found)) == (203.73, 26.45)
+    assert known_position("name", "RR Lyr", None, (checked, found)) == (291.37, 42.78)
+    assert known_position("name", "Barnard's star", None, (checked, found)) is None

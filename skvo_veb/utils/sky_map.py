@@ -76,26 +76,43 @@ def choice_options(answers: Iterable[tuple[str, str, str, str]]) -> list[dict]:
 
     Args:
         answers: ``(key, display name, status, reason)`` per mission or service; status is
-            ``inside``, ``outside`` or ``unknown`` (``lc_discovery.coverage_check``).
+            ``inside``, ``outside`` or ``unknown`` (``lc_discovery.coverage_check``), or
+            ``None`` for a blank dot (no position).
 
     Returns:
         list[dict]: Options of ``dcc.RadioItems``.
     """
     return [
         {
-            'label': html.Span([html.Span(className=f'lc-cov-dot lc-cov-{status}'), name], title=reason),
+            'label': html.Span(
+                [html.Span(className=f'lc-cov-dot lc-cov-{status}' if status else 'lc-cov-dot'), name],
+                title=reason,
+            ),
             'value': key,
         }
         for key, name, status, reason in answers
     ]
 
 
-def map_view(ra_deg: float, dec_deg: float) -> tuple[str, str, list[dict]]:
-    """Title, target and marker of the window for one position.
+UNKNOWN_POSITION_TITLE = 'Sky coverage. Position unknown: type coordinates, or Check coverage first.'
+UNKNOWN_POSITION_REASON = 'Position unknown.'
+
+
+def map_view(position: tuple[float, float] | None) -> tuple[str, str, list[dict]]:
+    """Title, target and marker of the window.
+
+    The window never resolves a name: without a known position it opens at RA 0, Dec 0
+    without a marker.
+
+    Args:
+        position (tuple, optional): ICRS RA and Dec, degrees; ``None`` when unknown.
 
     Returns:
         tuple: The title, the Aladin ``target`` and its ``stars``.
     """
+    if position is None:
+        return UNKNOWN_POSITION_TITLE, '0 +0', []
+    ra_deg, dec_deg = position
     title = f'Sky coverage around {ra_deg:.4f}, {dec_deg:+.4f}'
     star = [{'ra': ra_deg, 'dec': dec_deg, 'name': 'checked position'}]
     return title, f'{ra_deg:.6f} {dec_deg:+.6f}', star

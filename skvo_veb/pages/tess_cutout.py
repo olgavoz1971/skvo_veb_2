@@ -76,7 +76,7 @@ from skvo_veb.utils.lc_interaction import (
 from skvo_veb.utils.my_tools import PipeException, safe_none, log_gamma, sanitize_filename, positive_float_pattern
 
 register_page(__name__, name='TESS cutout',
-              order=3,
+              order=5,
               path='/tess',
               title='TESS cutout Tool',
               in_navbar=True)

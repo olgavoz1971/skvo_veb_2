@@ -140,6 +140,15 @@
     width: 100%;
 }
 
+/* Values can be selected and copied, as in the Discovery catalogue */
+.fp-grid .ag-cell,
+.fp-grid .ag-header-cell,
+.fp-grid .ag-header-cell-label {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+}
+
 /* Cells outlined and the chosen star marked as in the Discovery catalogue */
 .fp-grid .ag-cell:not(:last-child) {
     border-right: 1px solid var(--ag-border-color, #bdc3c7);

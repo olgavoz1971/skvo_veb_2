@@ -96,7 +96,7 @@ from skvo_veb.utils.my_tools import (
 )
 
 register_page(__name__, name='TESS curve',
-              order=4,
+              order=6,
               path='/tess_lc',
               title='TESS Lightcurve Tool',
               in_navbar=True)

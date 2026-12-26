@@ -43,6 +43,33 @@ def target_position(target: str | None) -> tuple[float, float, str]:
     return float(result.ra_deg), float(result.dec_deg), text
 
 
+def known_target_position(target: str | None, store: dict | None) -> tuple[float, float] | None:
+    """The Target position known without asking the network, for the Sky map.
+
+    Coordinates are read as typed. A name is not resolved: its position is known only when
+    it is the Target of the last coverage check or query (the coverage store).
+
+    Args:
+        target (str, optional): Target field text.
+        store (dict, optional): Value of the coverage store (``coverage_store``).
+
+    Returns:
+        tuple or None: ICRS RA and Dec, degrees; ``None`` when unknown.
+    """
+    text = str(target or '').strip()
+    if not text:
+        return None
+    try:
+        coord = parse_coord_to_skycoord(text)
+        return float(coord.ra.deg), float(coord.dec.deg)
+    except (ValueError, TypeError):
+        pass
+    store = store or {}
+    if store.get('label') == text and store.get('ra_deg') is not None and store.get('dec_deg') is not None:
+        return float(store['ra_deg']), float(store['dec_deg'])
+    return None
+
+
 def coverage_store(
     ra_deg: float, dec_deg: float, label: str, bounds: DiscoveryTimeBounds | None
 ) -> dict:

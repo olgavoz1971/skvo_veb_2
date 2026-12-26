@@ -80,8 +80,8 @@ from skvo_veb.utils.lc_discovery_search import (
     catalog_rows_for_aggrid,
     run_catalog_search_for_mission,
 )
-from skvo_veb.utils.lc_discovery_coverage import coverage_store, target_position
-from skvo_veb.utils.sky_map import choice_options, map_view, moc_value, sky_map_window
+from skvo_veb.utils.lc_discovery_coverage import coverage_store, known_target_position, target_position
+from skvo_veb.utils.sky_map import UNKNOWN_POSITION_REASON, choice_options, map_view, moc_value, sky_map_window
 from skvo_veb.utils.lc_discovery_time_bounds import DiscoveryTimeBounds, parse_discovery_time_bounds
 from skvo_veb.utils.lc_figure import _uirevision_key, format_timesys_axis_suffix
 from skvo_veb.utils.lc_processor.figures import empty_figure, figure_raw_with_trend
@@ -508,8 +508,9 @@ def _search_tools_panel():
             html.P(
                 'From the coverage each plugin declares, at the position only (not the cone); '
                 'no archive is asked. Green does not mean the star is there. The marks are also '
-                'refreshed after each query. Sky map draws the sky coverage of a plugin around '
-                'the Target.',
+                'refreshed after each query. Sky map draws the sky coverage of a plugin; it marks '
+                'typed coordinates, or a name once Check coverage or a query has found it (it '
+                'never waits for Simbad).',
                 className='mb-0 mt-1',
             ),
         ],
@@ -2870,25 +2871,32 @@ def check_lc_discovery_coverage(n_clicks, target, t_min, t_min_format, t_max, t_
     State('lc_discovery_time_max_input', 'value'),
     State('lc_discovery_time_max_format_select', 'value'),
     State('lc_discovery_mission_switch', 'value'),
+    State('store_lc_discovery_coverage', 'data'),
     prevent_initial_call=True,
 )
-def open_lc_discovery_sky_map(n_clicks, target, t_min, t_min_format, t_max, t_max_format, mission_id):
-    """Opens the Sky map at the Target, as Check coverage reads it; the dots are its answers."""
+def open_lc_discovery_sky_map(n_clicks, target, t_min, t_min_format, t_max, t_max_format, mission_id,
+                              coverage):
+    """Opens the Sky map at once; it never resolves a name (see ``known_target_position``).
+
+    With a known position the dots are the answers of Check coverage; without one the map
+    opens at RA 0, Dec 0 with blank dots.
+    """
     if not n_clicks:
         raise PreventUpdate
+    names = {mission.mission_id: mission.display_name for mission in list_missions()}
     try:
         bounds = parse_discovery_time_bounds(t_min, t_min_format, t_max, t_max_format)
-        ra_deg, dec_deg, _label = target_position(target)
-        verdicts = coverage_at(ra_deg, dec_deg, bounds.time_start_mjd, bounds.time_end_mjd)
+        position = known_target_position(target, coverage)
+        if position is None:
+            answers = [(key, name, None, UNKNOWN_POSITION_REASON) for key, name in names.items()]
+        else:
+            verdicts = coverage_at(position[0], position[1], bounds.time_start_mjd, bounds.time_end_mjd)
+            answers = [(key, names[key], verdict.status, verdict.reason) for key, verdict in verdicts.items()]
     except (PipeException, ImportError, ValueError) as exc:
         logger.warning('lightcurve_discovery.open_lc_discovery_sky_map: %s', exc)
         return False, no_update, no_update, no_update, no_update, no_update, str(exc)
-    names = {mission.mission_id: mission.display_name for mission in list_missions()}
-    options = choice_options(
-        (key, names[key], verdict.status, verdict.reason) for key, verdict in verdicts.items()
-    )
-    title, aladin_target, star = map_view(ra_deg, dec_deg)
-    return True, title, aladin_target, star, options, mission_id, None
+    title, aladin_target, star = map_view(position)
+    return True, title, aladin_target, star, choice_options(answers), mission_id, None
 
 
 @callback(

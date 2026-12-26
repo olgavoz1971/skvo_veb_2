@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from skvo_veb.utils.sky_map import choice_options, moc_value, window_ids
+from skvo_veb.utils.lc_discovery_coverage import known_target_position
+from skvo_veb.utils.sky_map import UNKNOWN_POSITION_TITLE, choice_options, map_view, moc_value, window_ids
 
 
 def test_footprint_and_choices_of_the_window():
@@ -13,3 +14,12 @@ def test_footprint_and_choices_of_the_window():
     assert option["value"] == "ztf"
     assert option["label"].title == "No data here."
     assert window_ids("fp")["aladin"] == "fp_skymap_aladin"
+
+
+def test_sky_map_never_resolves_a_name():
+    """Coordinates are read; a name only from the last check; otherwise the map opens without a marker."""
+    store = {"label": "BT Com", "ra_deg": 203.73, "dec_deg": 26.45}
+    assert known_target_position("0 -60", store) == (0.0, -60.0)
+    assert known_target_position("BT Com", store) == (203.73, 26.45)
+    assert known_target_position("RR Lyr", store) is None
+    assert map_view(None) == (UNKNOWN_POSITION_TITLE, "0 +0", [])
