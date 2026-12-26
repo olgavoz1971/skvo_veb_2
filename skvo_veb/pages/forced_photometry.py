@@ -55,6 +55,7 @@ from skvo_veb.utils.forced_photometry_page import (
     result_filename,
     search_view,
     services_by_id,
+    sky_map_moc,
     star_label,
     ticket_entry,
     tickets_file,
@@ -74,6 +75,8 @@ register_page(
 )
 
 ALADIN_SIZE_PX = 380
+SKY_MAP_WIDTH_PX = 760
+SKY_MAP_HEIGHT_PX = 520
 # Choices shown preselected on the form; lc_discovery itself has no defaults. ATLAS: reduced
 # images give the total flux, the usual choice for a variable star (docs/providers/atlas.md).
 OPTION_DEFAULTS = {('atlas', 'image_type'): 'reduced'}
@@ -192,7 +195,8 @@ def _coverage_tools():
                 html.P(
                     'At the position or name typed above (for a Gaia id: the chosen star) and the Time '
                     'of the request, from the coverage each service declares. Green does not mean the '
-                    'star is there. Hover a service for the reason. It never stops a request.',
+                    'star is there. Hover a service for the reason. It never stops a request. '
+                    'Sky map draws the sky coverage of a service around the same position.',
                     className='mb-0 mt-1',
                 ),
             ]),
@@ -203,13 +207,50 @@ def _coverage_tools():
     return html.Div(
         [
             html.Div(
-                [dbc.Button('Check coverage', id='fp_coverage_button', color='primary', size='sm'), help_button],
+                [
+                    dbc.Button('Check coverage', id='fp_coverage_button', color='primary', size='sm'),
+                    dbc.Button('Sky map', id='fp_skymap_button', color='primary', outline=True, size='sm'),
+                    help_button,
+                ],
                 style={'display': 'flex', 'alignItems': 'center', 'gap': '0.5rem'},
             ),
             popover,
             html.Div(_coverage_marks(None), id='fp_coverage'),
+            html.Div(id='fp_skymap_alert', className='fp-warn'),
         ],
         className='fp-field',
+    )
+
+
+def _sky_map_window():
+    """The Sky map: one service's sky coverage around the checked position, on a hemisphere."""
+    return dbc.Modal(
+        [
+            dbc.ModalHeader(dbc.ModalTitle(id='fp_skymap_title')),
+            dbc.ModalBody(
+                [
+                    dcc.RadioItems(id='fp_skymap_service', options=[], inline=True,
+                                   labelStyle={'marginRight': '1rem'}),
+                    aladin_lite_react_component.AladinLiteReactComponent(
+                        id='fp_skymap_aladin',
+                        width=SKY_MAP_WIDTH_PX,
+                        height=SKY_MAP_HEIGHT_PX,
+                        fov=180,
+                        target='0 0',
+                        stars=[],
+                        allowFullZoomout=True,
+                        graticule=30,
+                        showCooGrid=True,
+                    ),
+                    html.Div('Lines every 30°; below a 60° field also the finer grid of Aladin.',
+                             className='fp-help'),
+                ],
+                className='fp-stack',
+            ),
+        ],
+        id='fp_skymap_modal',
+        is_open=False,
+        size='xl',
     )
 
 
@@ -478,6 +519,7 @@ def layout(**_query):
             dcc.Store(id='fp_store_tickets', storage_type='local'),
             dcc.Download(id='fp_download'),
             dcc.Download(id='fp_download_tickets'),
+            _sky_map_window(),
         ],
         fluid=True,
         className='fp-page',
@@ -673,6 +715,51 @@ def check_coverage_of_services(_clicks, row, t0, t1, search_by, text):
         html.Div(f'at {ra_deg:.4f}, {dec_deg:+.4f}', className='fp-help'),
         *_coverage_marks(coverage_lines(ra_deg, dec_deg, start, end)),
     ]
+
+
+@callback(
+    Output('fp_skymap_modal', 'is_open'),
+    Output('fp_skymap_title', 'children'),
+    Output('fp_skymap_aladin', 'target'),
+    Output('fp_skymap_aladin', 'stars'),
+    Output('fp_skymap_service', 'options'),
+    Output('fp_skymap_service', 'value'),
+    Output('fp_skymap_alert', 'children'),
+    Input('fp_skymap_button', 'n_clicks'),
+    State('fp_store_chosen', 'data'),
+    State('fp_t0', 'value'),
+    State('fp_t1', 'value'),
+    State('fp_search_by', 'value'),
+    State('fp_search_text', 'value'),
+    State('fp_service', 'value'),
+    prevent_initial_call=True,
+)
+def open_sky_map(_clicks, row, t0, t1, search_by, text, service_id):
+    """Opens the Sky map at the position that Check coverage uses; the dots are its answers."""
+    try:
+        ra_deg, dec_deg = coverage_position(search_by, text, row)
+        start, end = read_mjd(t0, 'The start'), read_mjd(t1, 'The end')
+    except PipeException as exc:
+        return False, no_update, no_update, no_update, no_update, no_update, str(exc)
+    names = {service.display_name: key for key, service in services_by_id().items()}
+    options = [
+        {
+            'label': html.Span([html.Span(className=f'lc-cov-dot lc-cov-{status}'), name], title=reason),
+            'value': names[name],
+        }
+        for name, status, reason in coverage_lines(ra_deg, dec_deg, start, end)
+    ]
+    star = [{'ra': ra_deg, 'dec': dec_deg, 'name': 'checked position'}]
+    title = f'Sky coverage around {ra_deg:.4f}, {dec_deg:+.4f}'
+    return True, title, f'{ra_deg:.6f} {dec_deg:+.6f}', star, options, service_id, None
+
+
+@callback(Output('fp_skymap_aladin', 'moc'), Input('fp_skymap_service', 'value'), prevent_initial_call=True)
+def show_service_coverage(service_id):
+    """Draws the sky coverage of the chosen service; a new one replaces the old one."""
+    if not service_id:
+        return None
+    return sky_map_moc(service_id)
 
 
 @callback(

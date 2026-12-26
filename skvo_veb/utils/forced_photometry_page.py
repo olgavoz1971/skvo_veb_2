@@ -17,11 +17,12 @@ import json
 import logging
 import math
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 
 import numpy as np
 from astropy.io.votable import parse_single_table
 from astropy.table import MaskedColumn, Table
-from lc_discovery.coverage_check import check_coverage
+from lc_discovery.coverage_check import check_coverage, moc_to_json
 from lc_discovery.forced_photometry import ForcedLightCurve, ServiceDescriptor, list_services
 from lc_discovery.forced_photometry.gaia_position import (
     MAX_RADIUS_ARCSEC,
@@ -376,6 +377,37 @@ def coverage_lines(ra_deg: float, dec_deg: float, t0: float | None, t1: float | 
         verdict = check_coverage(service.coverage, ra_deg, dec_deg, t0, t1)
         lines.append((service.display_name, verdict.status, verdict.reason))
     return lines
+
+
+@lru_cache(maxsize=None)
+def _moc_json(service_id: str, spatial: str) -> dict:
+    """The JSON form of one service's sky coverage, made once per server process.
+
+    The same for every user and never changed by the callers, so it can be shared.
+    """
+    return moc_to_json(spatial)
+
+
+def sky_map_moc(service_id: str) -> dict | None:
+    """The ``moc`` value of the Sky map for one service.
+
+    Args:
+        service_id (str): A service of ``list_services``.
+
+    Returns:
+        dict or None: ``name``, ``json`` and ``opacity`` for ``AladinLiteReactComponent``;
+        ``None`` when the service declares no sky coverage.
+
+    Raises:
+        PipeException: When the service is unknown.
+    """
+    service = services_by_id().get(service_id)
+    if service is None:
+        raise PipeException(f'Unknown service: {service_id!r}.')
+    spatial = service.coverage.spatial
+    if spatial is None:
+        return None
+    return {'name': service.display_name, 'json': _moc_json(service_id, spatial), 'opacity': 0.35}
 
 
 def star_label(row: Mapping, object_name: str = '') -> str:

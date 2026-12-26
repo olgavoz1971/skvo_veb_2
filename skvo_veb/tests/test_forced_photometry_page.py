@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lc_discovery.forced_photometry import list_services
 
 from skvo_veb.utils.forced_photometry_page import (
@@ -9,7 +11,9 @@ from skvo_veb.utils.forced_photometry_page import (
     coverage_position,
     credentials_from_form,
     missing_login,
+    sky_map_moc,
 )
+from skvo_veb.utils.my_tools import PipeException
 
 
 def test_login_from_form_is_always_a_mapping(monkeypatch):
@@ -31,3 +35,12 @@ def test_coverage_checks_the_typed_position():
     early = {name: state for name, state, _ in coverage_lines(ra_deg, dec_deg, 50000.0, 50100.0)}
     assert set(early.values()) == {"outside"}
     assert coverage_position("dr4", "123", chosen) == (203.73, 26.45)
+
+
+def test_sky_map_moc_is_the_declared_sky_coverage():
+    """ATLAS declares the whole sky: the 12 cells of order 0. An unknown service is refused."""
+    moc = sky_map_moc("atlas")
+    assert moc["name"] == "ATLAS forced photometry"
+    assert moc["json"] == {"0": list(range(12))}
+    with pytest.raises(PipeException):
+        sky_map_moc("nope")
