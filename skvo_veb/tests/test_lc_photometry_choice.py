@@ -140,29 +140,33 @@ def test_exported_votable_description_names_the_chosen_source_column(volc):
     assert payload.index("All registered flux") < payload.index("Processing note:")
 
 
-def test_a_column_with_several_calibrations_gets_none_and_they_are_listed(volc):
-    """The host chooses no calibration for the user (proposal 3.3; a provider's
-    recommendation is an open issue): the photcal stays without zero points, the
-    calibrations are recorded and the export's processing note names them."""
-    from skvo_veb.utils.lc_bridge import METADATA_KEY_PHOTOMETRY_SOURCE, _curvedash_to_export_volc
-    from skvo_veb.utils.lc_config import PHOTCAL_KEY_ZP_FLUX, PHOTCAL_KEY_ZP_MAG
+def test_without_a_main_mark_the_first_calibration_is_used_and_a_main_linear_one_is_refused(volc):
+    """Several calibrations: the first in the file without a mark, the one marked main
+    (meta.main, volightcurve conventions 5.18, our experiment) with one; a LinearFlux
+    calibration is not stored yet, so the column is then not converted. The page says
+    which kind in a few words; the export note names them."""
+    from skvo_veb.utils.lc_bridge import _curvedash_to_export_volc, calibration_message
+    from skvo_veb.utils.lc_config import PHOTCAL_KEY_ZP_MAG
     from volightcurve import PhotCal, PhotDM
+    from volightcurve.photdm import LinearFluxZeroPoint
 
-    volc.calibrations["sap_flux"].append(  # neutral test values, not a real band
-        PhotDM(photcal=PhotCal(zp_flux=1.0, zp_flux_unit="count/s", zp_mag=20.0, identifier="TEST/test.B/b"))
-    )
+    linear = PhotDM(photcal=PhotCal(identifier="TEST/test.B/Jy", zero_point=LinearFluxZeroPoint(
+        zp_flux=2.0, zp_flux_unit="Jy", zp_mag=4.0, zp_mag_unit="count/s")))  # neutral test values
+    volc.calibrations["sap_flux"].append(linear)
     lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
-    assert PHOTCAL_KEY_ZP_FLUX not in lcd.metadata["photcal"]
-    assert PHOTCAL_KEY_ZP_MAG not in lcd.metadata["photcal"]
-    not_used = lcd.metadata[METADATA_KEY_PHOTOMETRY_SOURCE]["calibrations_not_used"]
-    assert [item["identifier"] for item in not_used] == [None, "TEST/test.B/b"]
+    assert PHOTCAL_KEY_ZP_MAG in lcd.metadata["photcal"]
+    assert calibration_message(lcd.metadata) == "Pogson calibration used"
     note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
-    assert "2 calibration(s)" in note and "TEST/test.B/b" in note and "none was used" in note
+    assert "is used here (first in the file)" in note and "not kept: LinearFlux TEST/test.B/Jy" in note
+
+    linear.photcal.main = True
+    lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
+    assert PHOTCAL_KEY_ZP_MAG not in lcd.metadata["photcal"]
+    assert calibration_message(lcd.metadata) == "LinearFlux calibration: not converted"
 
 
-def test_the_calibration_marked_main_is_used_and_the_others_are_warned_about(volc):
-    """Several calibrations, one marked main (meta.main, volightcurve conventions 5.18,
-    our experiment): the host stores it and warns; the export note names both."""
+def test_the_calibration_marked_main_is_used_and_the_others_are_named(volc):
+    """Several Pogson calibrations, one marked main: the host stores it and names the others."""
     from skvo_veb.utils.lc_bridge import _curvedash_to_export_volc, calibration_message
     from skvo_veb.utils.lc_config import PHOTCAL_KEY_ZP_MAG
     from volightcurve import PhotCal, PhotDM
@@ -174,11 +178,10 @@ def test_the_calibration_marked_main_is_used_and_the_others_are_warned_about(vol
     )
     lcd = volc_to_curvedash(volc, "tess.vot", primary_col="sap_flux")
     assert lcd.metadata["photcal"][PHOTCAL_KEY_ZP_MAG] == 20.0
-    message = calibration_message(lcd.metadata)
-    assert "2 calibrations" in message and "(TEST/test.B/b) is used" in message
-    assert "not used: TEST/test.B/a" in message
+    assert calibration_message(lcd.metadata) == "Pogson calibration used"
     note = _curvedash_to_export_volc(lcd).table.meta["vo_envelope"]["table_description"]
-    assert "marks as main (TEST/test.B/b) is used" in note and "not kept: Pogson TEST/test.B/a" in note
+    assert "Pogson (TEST/test.B/b) is used here (marked main)" in note
+    assert "not kept: Pogson TEST/test.B/a" in note
 
 
 def test_only_values_of_measure_groups_are_offered_with_their_plain_meaning():

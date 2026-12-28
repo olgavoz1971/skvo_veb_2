@@ -4,8 +4,9 @@ Every lightcurve page offers the same three selects, filled from
 ``lc_bridge.choose_columns``, plus a line naming the error column of the chosen
 photometry: paired in the file, calculated by volightcurve, or none and why. When
 volightcurve suggests an error column from its name, a button accepts it. Under the
-photometry select, a line warns when the column has several calibrations
-(``lc_bridge.calibration_message``); pages fill it whenever they build the curve. Ids are prefixed
+photometry select, a line says which calibration is used when the column has several
+or one that cannot be used (``lc_bridge.calibration_message``), with a "?" that explains
+the choice; pages fill it whenever they build the curve. Ids are prefixed
 so several pages can host the controls.
 Callbacks stay page-owned.
 """
@@ -34,6 +35,13 @@ COLUMN_CHOICE_SUFFIXES: dict[str, str] = {
     "accept_error": "accept-error-column",
     "calibration": "calibration-note",
 }
+
+CALIBRATION_HELP = (
+    "A calibration turns the photometry into magnitudes or Jy. A file may give one column "
+    "several. The app uses the one the file marks as main (ucd=\"phot;meta.main\" on its "
+    "PHOTCAL group), else the first in the file; to use another, move that mark. "
+    "LinearFlux calibrations cannot be used yet."
+)
 
 # Number of values in ``column_choice_outputs``.
 N_COLUMN_CHOICE_OUTPUTS = 8
@@ -78,7 +86,28 @@ def column_choice_controls(
         )
         children.append(dbc.Select(id=ids[key], options=[], value=None, size="sm"))
         if key == "photometry":
-            children.append(html.Div(id=ids["calibration"], className="small text-warning mt-1"))
+            help_id = f"{prefix}-calibration-help"
+            children.append(
+                html.Div(
+                    [
+                        html.Span("Calibration", className="small text-muted"),
+                        html.Strong(
+                            "?", id=help_id, role="button", tabIndex=0, className="lcp-help-btn",
+                            **{"aria-label": "Help: Calibration"},
+                        ),
+                        html.Div(id=ids["calibration"], className="small text-warning"),
+                    ],
+                    className="mt-1",
+                    style={"display": "flex", "alignItems": "center", "gap": "0.4rem"},
+                )
+            )
+            children.append(
+                dbc.Popover(
+                    [dbc.PopoverHeader("Calibration"), dbc.PopoverBody(CALIBRATION_HELP)],
+                    target=help_id, trigger="legacy", placement="bottom",
+                    className="lcp-help-popover",
+                )
+            )
     children.append(html.Div(id=ids["error"], className="small text-muted mt-1"))
     children.append(
         dbc.Button(
